@@ -88,6 +88,29 @@ with the map. SAR inputs must already be on the optical grid
 <p class="error" id="error3"></p>
 <div id="results3"></div>
 
+<hr>
+<h2>Brick 4 — ask in plain English</h2>
+<p class="sub">The engine answers <em>only</em> from the measured facts of
+Bricks 1–3 (shown beside the answer so you can check it). It must say
+"not measured" rather than invent — try asking about villages.</p>
+<label>Your question<br>
+  <textarea id="q4" rows="2" cols="80">Where did the floodwater spread, and which villages are cut off?</textarea>
+</label>
+<form id="form4" class="row">
+  <fieldset><legend>Optical before (5 bands)</legend>
+    <input type="file" id="s2b4" accept=".tif,.tiff" required></fieldset>
+  <fieldset><legend>Optical after (5 bands)</legend>
+    <input type="file" id="s2a4" accept=".tif,.tiff" required></fieldset>
+  <fieldset><legend>SAR before (VV, VH)</legend>
+    <input type="file" id="sarb4" accept=".tif,.tiff" required></fieldset>
+  <fieldset><legend>SAR after (VV, VH)</legend>
+    <input type="file" id="sara4" accept=".tif,.tiff" required></fieldset>
+  <button type="submit">Ask with my files</button>
+  <button type="button" class="secondary" id="sample4">Ask bundled pair</button>
+</form>
+<p class="error" id="error4"></p>
+<div id="results4"></div>
+
 <script>
 const results = document.getElementById('results');
 const errorBox = document.getElementById('error');
@@ -256,6 +279,59 @@ document.getElementById('sample3').addEventListener('click', async () => {
   error3.textContent = '';
   try { await handle3(await fetch('/api/sample/fusion')); }
   catch (err) { error3.textContent = err.message; }
+});
+
+const results4 = document.getElementById('results4');
+const error4 = document.getElementById('error4');
+
+function renderBrick4(d) {
+  error4.textContent = '';
+  const o = d.facts.optical, s = d.facts.sar;
+  const trace = d.trace.map(t => `<li>${t}</li>`).join('');
+  results4.innerHTML = `
+    <div class="panels"><div class="panel">
+      <h3>Answer</h3>
+      <p style="white-space:pre-wrap">${d.answer.replace(/</g, '&lt;')}</p>
+      <p class="meta">Provider: ${d.provider} · Model: ${d.model} ·
+        ${d.elapsed_s}s${d.usage && d.usage.total_tokens ? ' · ' + d.usage.total_tokens + ' tokens' : ''}</p>
+      <h4>Execution trace</h4><ul>${trace}</ul>
+    </div><div class="panel">
+      <img src="${d.overlay_url}" alt="Fused evidence map">
+      <h4>Measured facts (server-computed, not model-written)</h4>
+      <p>Clear on both optical dates: <strong>${(o.clear_fraction_both_dates * 100).toFixed(1)}%</strong><br>
+      Optical new water (NDWI ≥ ${o.primary_threshold_ndwi}): <strong>${o.primary_gain_km2} km²</strong>
+      (before ${o.primary_water_before_km2}, after ${o.primary_water_after_km2} km²)<br>
+      SAR candidate under cloud: <strong>${s.areas_km2.sar_candidate_under_cloud} km²</strong>
+      (candidate, not measured extent)<br>
+      SAR validation on clear pixels: precision ${s.validation_on_clear.precision},
+      recall ${s.validation_on_clear.recall}, F1 ${s.validation_on_clear.f1}</p>
+    </div></div>`;
+}
+
+async function handle4(resp) {
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data.detail || ('Request failed: ' + resp.status));
+  renderBrick4(data);
+}
+
+document.getElementById('form4').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  error4.textContent = '';
+  const fd = new FormData();
+  fd.append('s2_before', document.getElementById('s2b4').files[0]);
+  fd.append('s2_after', document.getElementById('s2a4').files[0]);
+  fd.append('sar_before', document.getElementById('sarb4').files[0]);
+  fd.append('sar_after', document.getElementById('sara4').files[0]);
+  fd.append('question', document.getElementById('q4').value);
+  try { await handle4(await fetch('/api/ask', { method: 'POST', body: fd })); }
+  catch (err) { error4.textContent = err.message; }
+});
+
+document.getElementById('sample4').addEventListener('click', async () => {
+  error4.textContent = '';
+  const q = encodeURIComponent(document.getElementById('q4').value);
+  try { await handle4(await fetch('/api/sample/ask?question=' + q)); }
+  catch (err) { error4.textContent = err.message; }
 });
 </script>
 </body>

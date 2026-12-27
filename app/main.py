@@ -11,11 +11,16 @@ import re
 import uuid
 from pathlib import Path
 
+import os
+
 import rasterio
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 
+from app.engine import ask as engine_ask
+from app.engine import build_facts
 from app.geo_checks import analyse_pair
+from app.llm_client import provider_config
 from app.masks import compute_masks, render_overlay
 from app.preview import render_preview
 from app.sar_fusion import compute_fusion, render_fusion_overlay
@@ -28,12 +33,31 @@ SAMPLE_SAR_BEFORE = BASE_DIR / "data" / "valencia" / "sar_before_20241020.tif"
 SAMPLE_SAR_AFTER = BASE_DIR / "data" / "valencia" / "sar_after_20241101.tif"
 UPLOAD_ROOT = BASE_DIR / "uploads"
 
+
+def _load_dotenv() -> None:
+    """Load PRAMAAN/.env into the environment (never overriding real env)."""
+    env_path = BASE_DIR / ".env"
+    if not env_path.exists():
+        return
+    for raw in env_path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        os.environ.setdefault(key.strip(), value)
+
+
+_load_dotenv()
+
 app = FastAPI(title="Pramaan", version="0.1.0")
 
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "bricks": [1, 2, 3]}
+    return {"status": "ok", "bricks": [1, 2, 3, 4]}
 
 
 @app.get("/")
@@ -259,3 +283,57 @@ def sample_fusion_preview() -> Response:
         render_fusion_overlay(SAMPLE_BEFORE, SAMPLE_AFTER,
                               SAMPLE_SAR_BEFORE, SAMPLE_SAR_AFTER),
         media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+DEFAULT_QUESTION = "Where did the floodwater spread, and which villages are cut off?"
+
+
+def _run_ask(question: str, s2b: Path, s2a: Path, sarb: Path, sara: Path) -> dict:
+    _brick2_gate(s2b, s2a, s2b.name, s2a.name)  # refusal before any AI call
+    config = provider_config()
+    if config is None:
+        raise HTTPException(
+            status_code=503,
+            detail="AI engine not configured: set OPENROUTER_API_KEY (dev) "
+                   "or NEBIUS_API_KEY (submission) in PRAMAAN/.env.")
+    try:
+        facts, trace = build_facts(s2b, s2a, sarb, sara)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        result = engine_ask(question, facts, trace, s2b, s2a, sarb, sara, config)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=f"AI call failed: {exc}") from exc
+    return result
+
+
+@app.get("/api/sample/ask")
+def sample_ask(question: str = DEFAULT_QUESTION) -> dict:
+    samples = [SAMPLE_BEFORE, SAMPLE_AFTER, SAMPLE_SAR_BEFORE, SAMPLE_SAR_AFTER]
+    if not all(p.exists() for p in samples):
+        raise HTTPException(
+            status_code=500,
+            detail="Bundled sample data missing. Run scripts/fetch_valencia_data.py "
+                   "and scripts/fetch_sar_valencia.py")
+    result = _run_ask(question, SAMPLE_BEFORE, SAMPLE_AFTER,
+                      SAMPLE_SAR_BEFORE, SAMPLE_SAR_AFTER)
+    result["overlay_url"] = "/api/sample/fusion/preview"
+    return result
+
+
+@app.post("/api/ask")
+async def ask(s2_before: UploadFile = File(...), s2_after: UploadFile = File(...),
+              sar_before: UploadFile = File(...), sar_after: UploadFile = File(...),
+              question: str = Form(DEFAULT_QUESTION)) -> dict:
+    token = uuid.uuid4().hex
+    work = UPLOAD_ROOT / token
+    paths = {"s2_before": work / "s2_before.tif", "s2_after": work / "s2_after.tif",
+             "sar_before": work / "sar_before.tif", "sar_after": work / "sar_after.tif"}
+    for upload, key in [(s2_before, "s2_before"), (s2_after, "s2_after"),
+                        (sar_before, "sar_before"), (sar_after, "sar_after")]:
+        await _save_upload(upload, paths[key])
+        _validate_raster(paths[key], upload.filename or key)
+    result = _run_ask(question, paths["s2_before"], paths["s2_after"],
+                      paths["sar_before"], paths["sar_after"])
+    result["overlay_url"] = f"/api/fusion/preview/{token}"
+    return result

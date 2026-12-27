@@ -21,16 +21,18 @@ Radar (Sentinel-1) then covers the cloudy parts as a labelled
 candidate layer — areas are split by evidence source and disagreements
 shown, never merged into one silent number.
 
-Next brick: plain-English answers grounded in that evidence.
+Finally, ask a plain-English question: the engine answers only from
+those measured facts, with the evidence map, its limits, and an
+execution trace beside the answer. It says "not measured" rather
+than invent village names or totals under clouds.
 
-![Brick 3 fused evidence map on the bundled Valencia pair: optical gain
-on clear sky, SAR candidate under cloud, disagreements shown, areas
-split by evidence source](assets/brick3-fusion.png)
+![Brick 4 answering on the bundled Valencia pair: plain-English answer
+from measured facts only, with the fused evidence map and the
+server-computed facts beside it](assets/brick4-answer.png)
 
-*Brick 3 on the bundled pair: optical new-water gain 3.597 km² on
-clear pixels; SAR candidate under cloud 14.537 km² — a candidate, not
-measured extent (agreement with optical on clear pixels: precision
-0.45, F1 0.483, printed in the picture).*
+*Brick 4 on the bundled pair: optical gain 3.597 km² on clear pixels;
+SAR candidate under cloud 14.537 km² (candidate, not measured extent);
+villages/roads are not in the facts and are not invented.*
 
 Sample data: Contains modified Copernicus Sentinel data 2024
 (see `data/README.md`).
