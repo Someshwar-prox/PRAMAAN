@@ -1,0 +1,116 @@
+"""Pramaan -- Brick 1: GeoTIFF ingestion and input compatibility checks.
+
+Run from the PRAMAAN/ directory:
+    .venv/bin/uvicorn app.main:app --reload --port 8000
+Then open http://localhost:8000
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from pathlib import Path
+
+import rasterio
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, Response
+
+from app.geo_checks import analyse_pair
+from app.preview import render_preview
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+STATIC_DIR = BASE_DIR / "static"
+SAMPLE_BEFORE = BASE_DIR / "data" / "valencia" / "before_20241026.tif"
+SAMPLE_AFTER = BASE_DIR / "data" / "valencia" / "after_20241031.tif"
+UPLOAD_ROOT = BASE_DIR / "uploads"
+
+app = FastAPI(title="Pramaan", version="0.1.0")
+
+
+@app.get("/health")
+def health() -> dict:
+    return {"status": "ok", "brick": 1}
+
+
+@app.get("/")
+def index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+def _validate_raster(path: Path, filename: str) -> None:
+    try:
+        with rasterio.open(path) as src:
+            if src.count == 0 or src.width == 0 or src.height == 0:
+                raise ValueError("raster has no bands or empty dimensions")
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not read '{filename}' as a GeoTIFF: {exc}",
+        ) from exc
+
+
+async def _save_upload(upload: UploadFile, dest: Path) -> None:
+    if not upload.filename or not upload.filename.lower().endswith((".tif", ".tiff")):
+        raise HTTPException(
+            status_code=400,
+            detail=f"'{upload.filename}' is not a .tif/.tiff file.",
+        )
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with dest.open("wb") as out:
+        while chunk := await upload.read(1024 * 1024):
+            out.write(chunk)
+    if dest.stat().st_size == 0:
+        raise HTTPException(status_code=400,
+                            detail=f"'{upload.filename}' is empty.")
+
+
+@app.post("/api/checks")
+async def checks(before: UploadFile = File(...), after: UploadFile = File(...)) -> dict:
+    token = uuid.uuid4().hex
+    work = UPLOAD_ROOT / token
+    before_path = work / "before.tif"
+    after_path = work / "after.tif"
+    await _save_upload(before, before_path)
+    await _save_upload(after, after_path)
+    _validate_raster(before_path, before.filename or "before")
+    _validate_raster(after_path, after.filename or "after")
+    result = analyse_pair(before_path, after_path,
+                          before.filename or "before.tif",
+                          after.filename or "after.tif")
+    result["before"]["preview_url"] = f"/api/preview/{token}/before"
+    result["after"]["preview_url"] = f"/api/preview/{token}/after"
+    return result
+
+
+@app.get("/api/preview/{token}/{which}")
+def preview(token: str, which: str) -> Response:
+    if which not in ("before", "after") or not re.fullmatch(r"[0-9a-f]{32}", token):
+        raise HTTPException(status_code=404, detail="Preview not found.")
+    path = UPLOAD_ROOT / token / f"{which}.tif"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Preview not found.")
+    return Response(render_preview(path), media_type="image/png",
+                    headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/sample/checks")
+def sample_checks() -> dict:
+    if not SAMPLE_BEFORE.exists() or not SAMPLE_AFTER.exists():
+        raise HTTPException(
+            status_code=500,
+            detail="Bundled sample data missing. Run: "
+                   ".venv/bin/python scripts/fetch_valencia_data.py")
+    result = analyse_pair(SAMPLE_BEFORE, SAMPLE_AFTER,
+                          SAMPLE_BEFORE.name, SAMPLE_AFTER.name)
+    result["before"]["preview_url"] = "/api/sample/preview/before"
+    result["after"]["preview_url"] = "/api/sample/preview/after"
+    return result
+
+
+@app.get("/api/sample/preview/{which}")
+def sample_preview(which: str) -> Response:
+    path = {"before": SAMPLE_BEFORE, "after": SAMPLE_AFTER}.get(which)
+    if path is None or not path.exists():
+        raise HTTPException(status_code=404, detail="Sample preview not found.")
+    return Response(render_preview(path), media_type="image/png",
+                    headers={"Cache-Control": "no-store"})

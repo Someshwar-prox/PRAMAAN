@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pramaan — Brick 1: ingestion &amp; checks</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 1100px; color: #16202a; }
+  h1 { margin-bottom: 0.25rem; }
+  .sub { color: #4b5b6b; margin-top: 0; }
+  .row { display: flex; gap: 1rem; flex-wrap: wrap; align-items: end; margin: 1rem 0; }
+  fieldset { border: 1px solid #c9d4df; border-radius: 8px; }
+  button { padding: 0.5rem 1rem; border-radius: 6px; border: 1px solid #24507a;
+           background: #24507a; color: #fff; cursor: pointer; }
+  button.secondary { background: #fff; color: #24507a; }
+  .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  .panel { border: 1px solid #c9d4df; border-radius: 8px; padding: 1rem; }
+  .panel img { width: 100%; border-radius: 4px; background: #eee; }
+  .check { padding: 0.35rem 0.5rem; border-radius: 4px; margin: 0.25rem 0; font-size: 0.9rem; }
+  .pass { background: #e3f4e7; } .warn { background: #fdf0d5; } .fail { background: #fbe4e4; }
+  .badge { font-weight: 700; text-transform: uppercase; font-size: 0.75rem; }
+  .error { color: #a11; font-weight: 600; }
+  .meta { font-size: 0.85rem; color: #4b5b6b; }
+</style>
+</head>
+<body>
+<h1>Pramaan</h1>
+<p class="sub">Brick 1 — upload a before/after GeoTIFF pair. Pramaan reads the
+files, shows previews, and reports compatibility checks with measured values.
+No guesses: mismatches are flagged, not hidden.</p>
+
+<form id="form" class="row">
+  <fieldset>
+    <legend>Before (GeoTIFF)</legend>
+    <input type="file" id="before" accept=".tif,.tiff" required>
+  </fieldset>
+  <fieldset>
+    <legend>After (GeoTIFF)</legend>
+    <input type="file" id="after" accept=".tif,.tiff" required>
+  </fieldset>
+  <button type="submit">Run checks</button>
+  <button type="button" class="secondary" id="sample">Use bundled Valencia pair</button>
+</form>
+<p class="error" id="error"></p>
+<div id="results"></div>
+
+<script>
+const results = document.getElementById('results');
+const errorBox = document.getElementById('error');
+
+function checkHtml(checks) {
+  return checks.map(c =>
+    `<div class="check ${c.status}"><span class="badge">${c.status}</span>
+     <strong>${c.name}</strong> — ${c.detail}</div>`).join('');
+}
+
+function panelHtml(side) {
+  const d = side;
+  return `<div class="panel">
+    <h3>${d.label} — ${d.filename}</h3>
+    <img src="${d.preview_url}" alt="${d.label} preview">
+    <p class="meta">CRS: ${d.crs} · ${d.width}×${d.height} · ${d.band_count} bands ·
+      resolution ${d.resolution.join(', ')}<br>
+      bounds (lon/lat): ${d.bounds_lonlat ? d.bounds_lonlat.join(', ') : 'n/a'}</p>
+    ${checkHtml(d.checks)}
+  </div>`;
+}
+
+function render(data) {
+  errorBox.textContent = '';
+  results.innerHTML = `
+    <h2>Pair checks</h2>${checkHtml(data.pair_checks)}
+    <div class="panels">${panelHtml(data.before)}${panelHtml(data.after)}</div>`;
+}
+
+async function handle(resp) {
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data.detail || ('Request failed: ' + resp.status));
+  render(data);
+}
+
+document.getElementById('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  errorBox.textContent = '';
+  const fd = new FormData();
+  fd.append('before', document.getElementById('before').files[0]);
+  fd.append('after', document.getElementById('after').files[0]);
+  try { await handle(await fetch('/api/checks', { method: 'POST', body: fd })); }
+  catch (err) { errorBox.textContent = err.message; }
+});
+
+document.getElementById('sample').addEventListener('click', async () => {
+  errorBox.textContent = '';
+  try { await handle(await fetch('/api/sample/checks')); }
+  catch (err) { errorBox.textContent = err.message; }
+});
+</script>
+</body>
+</html>
