@@ -20,6 +20,8 @@ the same 26/31 October 2024 acquisitions).
   with attribution (this notice). See
   https://cds.climate.copernicus.eu/licences/ec-sentinel
 - Band order in both files: 1 = Red (B04), 2 = Green (B03),
-  3 = Blue (B02), 4 = Near-infrared (B08); all 10 m, EPSG:32630, uint16.
+  3 = Blue (B02), 4 = Near-infrared (B08), 5 = SCL scene classification
+  (native 20 m, nearest-neighbour resampled to 10 m);
+  EPSG:32630, uint16.
 - Catalogue cloud percentages are whole-tile values, not measurements
   of the clipped area.

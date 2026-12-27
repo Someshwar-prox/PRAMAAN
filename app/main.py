@@ -16,6 +16,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from app.geo_checks import analyse_pair
+from app.masks import compute_masks, render_overlay
 from app.preview import render_preview
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -29,7 +30,7 @@ app = FastAPI(title="Pramaan", version="0.1.0")
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "brick": 1}
+    return {"status": "ok", "bricks": [1, 2]}
 
 
 @app.get("/")
@@ -113,4 +114,77 @@ def sample_preview(which: str) -> Response:
     if path is None or not path.exists():
         raise HTTPException(status_code=404, detail="Sample preview not found.")
     return Response(render_preview(path), media_type="image/png",
+                    headers={"Cache-Control": "no-store"})
+
+
+def _brick2_gate(before_path: Path, after_path: Path,
+                 before_name: str, after_name: str) -> None:
+    pair = analyse_pair(before_path, after_path, before_name, after_name)
+    failed = [c for c in pair["pair_checks"] if c["status"] == "fail"]
+    if failed:
+        names = "; ".join(f"{c['name']}: {c['detail']}" for c in failed)
+        raise HTTPException(
+            status_code=400,
+            detail=f"Brick 2 refused to compute on incompatible inputs. {names}")
+
+
+def _mask_stats(before_path: Path, after_path: Path) -> dict:
+    try:
+        stats = compute_masks(before_path, after_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    stats.pop("_masks", None)
+    return stats
+
+
+@app.post("/api/masks")
+async def masks(before: UploadFile = File(...), after: UploadFile = File(...)) -> dict:
+    token = uuid.uuid4().hex
+    work = UPLOAD_ROOT / token
+    before_path = work / "before.tif"
+    after_path = work / "after.tif"
+    await _save_upload(before, before_path)
+    await _save_upload(after, after_path)
+    _validate_raster(before_path, before.filename or "before")
+    _validate_raster(after_path, after.filename or "after")
+    _brick2_gate(before_path, after_path,
+                 before.filename or "before.tif", after.filename or "after.tif")
+    result = _mask_stats(before_path, after_path)
+    result["overlay_url"] = f"/api/masks/preview/{token}"
+    return result
+
+
+@app.get("/api/masks/preview/{token}")
+def masks_preview(token: str) -> Response:
+    if not re.fullmatch(r"[0-9a-f]{32}", token):
+        raise HTTPException(status_code=404, detail="Overlay not found.")
+    before_path = UPLOAD_ROOT / token / "before.tif"
+    after_path = UPLOAD_ROOT / token / "after.tif"
+    if not before_path.exists() or not after_path.exists():
+        raise HTTPException(status_code=404, detail="Overlay not found.")
+    return Response(render_overlay(before_path, after_path),
+                    media_type="image/png",
+                    headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/sample/masks")
+def sample_masks() -> dict:
+    if not SAMPLE_BEFORE.exists() or not SAMPLE_AFTER.exists():
+        raise HTTPException(
+            status_code=500,
+            detail="Bundled sample data missing. Run: "
+                   ".venv/bin/python scripts/fetch_valencia_data.py")
+    _brick2_gate(SAMPLE_BEFORE, SAMPLE_AFTER,
+                 SAMPLE_BEFORE.name, SAMPLE_AFTER.name)
+    result = _mask_stats(SAMPLE_BEFORE, SAMPLE_AFTER)
+    result["overlay_url"] = "/api/sample/masks/preview"
+    return result
+
+
+@app.get("/api/sample/masks/preview")
+def sample_masks_preview() -> Response:
+    if not SAMPLE_BEFORE.exists() or not SAMPLE_AFTER.exists():
+        raise HTTPException(status_code=404, detail="Sample overlay not found.")
+    return Response(render_overlay(SAMPLE_BEFORE, SAMPLE_AFTER),
+                    media_type="image/png",
                     headers={"Cache-Control": "no-store"})

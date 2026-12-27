@@ -4,7 +4,9 @@ Data: Copernicus Sentinel-2 L2A via Microsoft Planetary Computer STAC.
 The 2024-10-31 acquisition is partly cloudy (as the real storm was);
 that is intentional -- Brick 1/2 must measure it, not hide it.
 
-Outputs (window-clipped to the AOI, bands 1=R(B04) 2=G(B03) 3=B(B02) 4=NIR(B08)):
+Outputs (window-clipped to the AOI):
+    bands 1=R(B04) 2=G(B03) 3=B(B02) 4=NIR(B08) 5=SCL scene classification
+    (native 20 m, nearest-neighbour resampled onto the 10 m grid)
     data/valencia/before_20241026.tif
     data/valencia/after_20241031.tif
 
@@ -18,6 +20,7 @@ import urllib.request
 from pathlib import Path
 
 import rasterio
+from rasterio.enums import Resampling
 from rasterio.windows import from_bounds
 from rasterio.warp import transform_bounds
 
@@ -81,6 +84,19 @@ def clip_item(item_id: str, dest: Path) -> dict:
                     compress="deflate",
                 )
             arrays.append(data)
+    # SCL is a 20 m categorical band: nearest-neighbour onto the 10 m grid.
+    href = signed(item["assets"]["SCL"]["href"])
+    with rasterio.open(href) as src:
+        scl_bounds = transform_bounds("EPSG:4326", src.crs, *AOI_LL)
+        scl_window = from_bounds(*scl_bounds, transform=src.transform)
+        scl_window = scl_window.intersection(
+            rasterio.windows.Window(0, 0, src.width, src.height))
+        scl = src.read(
+            1, window=scl_window,
+            out_shape=(arrays[0].shape[0], arrays[0].shape[1]),
+            resampling=Resampling.nearest)
+        arrays.append(scl)
+    profile.update(count=len(BAND_ASSETS) + 1)
     dest.parent.mkdir(parents=True, exist_ok=True)
     with rasterio.open(dest, "w", **profile) as dst:
         for i, arr in enumerate(arrays, start=1):

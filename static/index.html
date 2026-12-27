@@ -43,6 +43,27 @@ No guesses: mismatches are flagged, not hidden.</p>
 <p class="error" id="error"></p>
 <div id="results"></div>
 
+<hr>
+<h2>Brick 2 — water gain from the pair</h2>
+<p class="sub">Deterministic NDWI water masks on pixels clear of cloud
+(on both dates, per the Sentinel-2 SCL band). Areas are measured only
+where the sky is clear — cloudy parts are shown grey and excluded,
+never guessed over. Needs 5-band files (R, G, B, NIR, SCL).</p>
+<form id="form2" class="row">
+  <fieldset>
+    <legend>Before (GeoTIFF, 5 bands)</legend>
+    <input type="file" id="before2" accept=".tif,.tiff" required>
+  </fieldset>
+  <fieldset>
+    <legend>After (GeoTIFF, 5 bands)</legend>
+    <input type="file" id="after2" accept=".tif,.tiff" required>
+  </fieldset>
+  <button type="submit">Run water gain</button>
+  <button type="button" class="secondary" id="sample2">Bundled pair (Brick 2)</button>
+</form>
+<p class="error" id="error2"></p>
+<div id="results2"></div>
+
 <script>
 const results = document.getElementById('results');
 const errorBox = document.getElementById('error');
@@ -92,6 +113,63 @@ document.getElementById('sample').addEventListener('click', async () => {
   errorBox.textContent = '';
   try { await handle(await fetch('/api/sample/checks')); }
   catch (err) { errorBox.textContent = err.message; }
+});
+
+const results2 = document.getElementById('results2');
+const error2 = document.getElementById('error2');
+
+function renderBrick2(d) {
+  error2.textContent = '';
+  const p = d.primary;
+  const rows = d.sensitivity.map(s =>
+    `<tr><td>${s.threshold.toFixed(1)}</td><td>${s.water_before_km2}</td>` +
+    `<td>${s.water_after_km2}</td><td>${s.gain_km2}</td></tr>`).join('');
+  results2.innerHTML = `
+    <div class="panels"><div class="panel">
+      <h3>Water-gain overlay (after-scene base)</h3>
+      <img src="${d.overlay_url}" alt="Water gain overlay">
+      <p class="meta"><span style="color:#00beff">■</span> new water (gain) ·
+        <span style="color:#003cff">■</span> water on both dates ·
+        <span style="color:#888">■</span> cloud-excluded on at least one date</p>
+    </div><div class="panel">
+      <h3>Measured on clear pixels only</h3>
+      <p>Clear on both dates: <strong>${(d.clear_fraction * 100).toFixed(1)}%</strong>
+        of the area (cloud-excluded: before ${d.cloud_excluded_before_pct}%,
+        after ${d.cloud_excluded_after_pct}%).</p>
+      <p>Primary threshold NDWI ≥ ${d.primary_threshold}:
+        water before <strong>${p.water_before_km2} km²</strong>,
+        after <strong>${p.water_after_km2} km²</strong>,
+        gain <strong>${p.gain_km2} km²</strong>.</p>
+      <p class="meta">Optical open-water estimate on clear-sky pixels.
+        Muddy/turbid floodwater makes the exact area threshold-sensitive
+        — see table. This is not total flood extent.</p>
+      <table border="1" cellspacing="0" cellpadding="4">
+        <tr><th>NDWI ≥</th><th>Before (km²)</th><th>After (km²)</th><th>Gain (km²)</th></tr>
+        ${rows}
+      </table>
+    </div></div>`;
+}
+
+async function handle2(resp) {
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data.detail || ('Request failed: ' + resp.status));
+  renderBrick2(data);
+}
+
+document.getElementById('form2').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  error2.textContent = '';
+  const fd = new FormData();
+  fd.append('before', document.getElementById('before2').files[0]);
+  fd.append('after', document.getElementById('after2').files[0]);
+  try { await handle2(await fetch('/api/masks', { method: 'POST', body: fd })); }
+  catch (err) { error2.textContent = err.message; }
+});
+
+document.getElementById('sample2').addEventListener('click', async () => {
+  error2.textContent = '';
+  try { await handle2(await fetch('/api/sample/masks')); }
+  catch (err) { error2.textContent = err.message; }
 });
 </script>
 </body>
