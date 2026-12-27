@@ -17,16 +17,20 @@ clear of cloud on both dates, with the cloudy fraction and a
 threshold-sensitivity table shown openly. Or use the bundled real
 Valencia flood pair with one click for either step.
 
-Next bricks add radar (SAR) coverage of the cloudy parts and
-plain-English answers grounded in that evidence.
+Radar (Sentinel-1) then covers the cloudy parts as a labelled
+candidate layer — areas are split by evidence source and disagreements
+shown, never merged into one silent number.
 
-![Brick 2 on the bundled Valencia pair: water-gain overlay (cyan = new
-water, grey = cloud-excluded) and measured areas on clear pixels only](assets/brick2-water-gain.png)
+Next brick: plain-English answers grounded in that evidence.
 
-*Brick 2 result on the bundled pair: clear on both dates 25.6% of the
-area; new water measured on clear pixels = 3.597 km² at NDWI ≥ 0.2
-(threshold-sensitivity table in the picture). Cloudy parts are
-excluded, not guessed over — radar comes in a later brick.*
+![Brick 3 fused evidence map on the bundled Valencia pair: optical gain
+on clear sky, SAR candidate under cloud, disagreements shown, areas
+split by evidence source](assets/brick3-fusion.png)
+
+*Brick 3 on the bundled pair: optical new-water gain 3.597 km² on
+clear pixels; SAR candidate under cloud 14.537 km² — a candidate, not
+measured extent (agreement with optical on clear pixels: precision
+0.45, F1 0.483, printed in the picture).*
 
 Sample data: Contains modified Copernicus Sentinel data 2024
 (see `data/README.md`).

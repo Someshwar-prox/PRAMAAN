@@ -25,3 +25,19 @@ the same 26/31 October 2024 acquisitions).
   EPSG:32630, uint16.
 - Catalogue cloud percentages are whole-tile values, not measurements
   of the clipped area.
+
+## Sentinel-1 SAR pair (Brick 3, same licence/attribution)
+
+Contains modified Copernicus Sentinel data 2024. Relative orbit 110,
+VV+VH GRD amplitude average-resampled onto the Sentinel-2 grid above
+(100% of the AOI covered), uint16 DN, EPSG:32630, band1 = VV, band2 = VH.
+Reproduce with `scripts/fetch_sar_valencia.py` (needs the Sentinel-2
+files first for the destination grid).
+
+| File | Sentinel-1 items | Acquired (UTC) |
+|---|---|---|
+| `valencia/sar_before_20241020.tif` | S1A_IW_GRDH_1SDV_20241020T060207_20241020T060232_056182_06E074 + …T060232_20241020T060257… | 2024-10-20 |
+| `valencia/sar_after_20241101.tif` | S1A_IW_GRDH_1SDV_20241101T060207_20241101T060232_056357_06E766 + …T060232_20241101T060257… | 2024-11-01 |
+
+DN amplitude is uncalibrated; Brick 3 thresholds use relative dB
+derived from these files and must be recalibrated for other scenes.

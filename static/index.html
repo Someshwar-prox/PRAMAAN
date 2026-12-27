@@ -64,6 +64,30 @@ never guessed over. Needs 5-band files (R, G, B, NIR, SCL).</p>
 <p class="error" id="error2"></p>
 <div id="results2"></div>
 
+<hr>
+<h2>Brick 3 — radar (SAR) under the clouds, as a labelled candidate</h2>
+<p class="sub">Optical decides where the sky is clear. Where clouds block
+the optical after-scene, Sentinel-1 radar contributes a <em>candidate</em>
+new-water class — never merged silently into the optical number.
+Areas are split by evidence source, disagreements are shown, and the
+SAR rule's measured agreement with optical (on clear pixels) is printed
+with the map. SAR inputs must already be on the optical grid
+(2 bands: VV, VH) — the bundled pair is prepared that way.</p>
+<form id="form3" class="row">
+  <fieldset><legend>Optical before (5 bands)</legend>
+    <input type="file" id="s2b3" accept=".tif,.tiff" required></fieldset>
+  <fieldset><legend>Optical after (5 bands)</legend>
+    <input type="file" id="s2a3" accept=".tif,.tiff" required></fieldset>
+  <fieldset><legend>SAR before (VV, VH)</legend>
+    <input type="file" id="sarb3" accept=".tif,.tiff" required></fieldset>
+  <fieldset><legend>SAR after (VV, VH)</legend>
+    <input type="file" id="sara3" accept=".tif,.tiff" required></fieldset>
+  <button type="submit">Run fusion</button>
+  <button type="button" class="secondary" id="sample3">Bundled pair (Brick 3)</button>
+</form>
+<p class="error" id="error3"></p>
+<div id="results3"></div>
+
 <script>
 const results = document.getElementById('results');
 const errorBox = document.getElementById('error');
@@ -170,6 +194,68 @@ document.getElementById('sample2').addEventListener('click', async () => {
   error2.textContent = '';
   try { await handle2(await fetch('/api/sample/masks')); }
   catch (err) { error2.textContent = err.message; }
+});
+
+const results3 = document.getElementById('results3');
+const error3 = document.getElementById('error3');
+
+function renderBrick3(d) {
+  error3.textContent = '';
+  const a = d.areas_km2, v = d.sar_validation_on_clear;
+  const row = (label, val) => `<tr><td>${label}</td><td>${val} km²</td></tr>`;
+  results3.innerHTML = `
+    <div class="panels"><div class="panel">
+      <h3>Fused evidence map (after-scene base)</h3>
+      <img src="${d.overlay_url}" alt="Fused optical SAR evidence map">
+      <p class="meta">
+        <span style="color:#00beff">■</span> SAR candidate under cloud ·
+        <span style="color:#e6eb00">■</span> both agree (new water) ·
+        <span style="color:#ff00c8">■</span> optical only ·
+        <span style="color:#ff8c00">■</span> SAR only, sky clear ·
+        <span style="color:#003cff">■</span> water both dates ·
+        <span style="color:#888">■</span> cloud, no SAR candidate</p>
+    </div><div class="panel">
+      <h3>Areas split by evidence source</h3>
+      <table border="1" cellspacing="0" cellpadding="4">
+        ${row('Optical new-water gain (clear sky)', a.both_agree_gain + a.optical_only_gain)}
+        ${row('— both sensors agree', a.both_agree_gain)}
+        ${row('— optical only (SAR missed)', a.optical_only_gain)}
+        ${row('SAR candidate under cloud', a.sar_candidate_under_cloud)}
+        ${row('SAR only where sky was clear (disagreement)', a.sar_only_clear_gain)}
+        ${row('Water on both dates (optical)', a.persistent_water)}
+      </table>
+      <p>SAR rule checked where optical can verify it (clear pixels):
+        precision <strong>${v.precision}</strong>, recall
+        <strong>${v.recall}</strong>, F1 <strong>${v.f1}</strong>.</p>
+      <p class="meta">${d.limitation}</p>
+      <p class="meta">SAR rule: smoothed VV relative-dB after &lt;
+        ${d.sar_rule.after_vv_db_below} and drop &lt; ${d.sar_rule.vv_drop_below_db} dB
+        vs before. ${d.sar_rule.note}</p>
+    </div></div>`;
+}
+
+async function handle3(resp) {
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data.detail || ('Request failed: ' + resp.status));
+  renderBrick3(data);
+}
+
+document.getElementById('form3').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  error3.textContent = '';
+  const fd = new FormData();
+  fd.append('s2_before', document.getElementById('s2b3').files[0]);
+  fd.append('s2_after', document.getElementById('s2a3').files[0]);
+  fd.append('sar_before', document.getElementById('sarb3').files[0]);
+  fd.append('sar_after', document.getElementById('sara3').files[0]);
+  try { await handle3(await fetch('/api/fusion', { method: 'POST', body: fd })); }
+  catch (err) { error3.textContent = err.message; }
+});
+
+document.getElementById('sample3').addEventListener('click', async () => {
+  error3.textContent = '';
+  try { await handle3(await fetch('/api/sample/fusion')); }
+  catch (err) { error3.textContent = err.message; }
 });
 </script>
 </body>

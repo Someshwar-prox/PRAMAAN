@@ -18,11 +18,14 @@ from fastapi.responses import FileResponse, Response
 from app.geo_checks import analyse_pair
 from app.masks import compute_masks, render_overlay
 from app.preview import render_preview
+from app.sar_fusion import compute_fusion, render_fusion_overlay
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 SAMPLE_BEFORE = BASE_DIR / "data" / "valencia" / "before_20241026.tif"
 SAMPLE_AFTER = BASE_DIR / "data" / "valencia" / "after_20241031.tif"
+SAMPLE_SAR_BEFORE = BASE_DIR / "data" / "valencia" / "sar_before_20241020.tif"
+SAMPLE_SAR_AFTER = BASE_DIR / "data" / "valencia" / "sar_after_20241101.tif"
 UPLOAD_ROOT = BASE_DIR / "uploads"
 
 app = FastAPI(title="Pramaan", version="0.1.0")
@@ -30,7 +33,7 @@ app = FastAPI(title="Pramaan", version="0.1.0")
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "bricks": [1, 2]}
+    return {"status": "ok", "bricks": [1, 2, 3]}
 
 
 @app.get("/")
@@ -188,3 +191,71 @@ def sample_masks_preview() -> Response:
     return Response(render_overlay(SAMPLE_BEFORE, SAMPLE_AFTER),
                     media_type="image/png",
                     headers={"Cache-Control": "no-store"})
+
+
+def _fusion_stats(s2b, s2a, sarb, sara) -> dict:
+    try:
+        stats = compute_fusion(s2b, s2a, sarb, sara)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    stats.pop("_classes", None)
+    stats.pop("_valid_sar", None)
+    return stats
+
+
+@app.post("/api/fusion")
+async def fusion(s2_before: UploadFile = File(...), s2_after: UploadFile = File(...),
+                 sar_before: UploadFile = File(...), sar_after: UploadFile = File(...)) -> dict:
+    token = uuid.uuid4().hex
+    work = UPLOAD_ROOT / token
+    paths = {"s2_before": work / "s2_before.tif", "s2_after": work / "s2_after.tif",
+             "sar_before": work / "sar_before.tif", "sar_after": work / "sar_after.tif"}
+    for upload, key in [(s2_before, "s2_before"), (s2_after, "s2_after"),
+                        (sar_before, "sar_before"), (sar_after, "sar_after")]:
+        await _save_upload(upload, paths[key])
+        _validate_raster(paths[key], upload.filename or key)
+    _brick2_gate(paths["s2_before"], paths["s2_after"],
+                 s2_before.filename or "s2_before.tif",
+                 s2_after.filename or "s2_after.tif")
+    result = _fusion_stats(paths["s2_before"], paths["s2_after"],
+                           paths["sar_before"], paths["sar_after"])
+    result["overlay_url"] = f"/api/fusion/preview/{token}"
+    return result
+
+
+@app.get("/api/fusion/preview/{token}")
+def fusion_preview(token: str) -> Response:
+    if not re.fullmatch(r"[0-9a-f]{32}", token):
+        raise HTTPException(status_code=404, detail="Overlay not found.")
+    work = UPLOAD_ROOT / token
+    paths = [work / f"{k}.tif" for k in ("s2_before", "s2_after", "sar_before", "sar_after")]
+    if not all(p.exists() for p in paths):
+        raise HTTPException(status_code=404, detail="Overlay not found.")
+    return Response(render_fusion_overlay(*paths), media_type="image/png",
+                    headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/sample/fusion")
+def sample_fusion() -> dict:
+    samples = [SAMPLE_BEFORE, SAMPLE_AFTER, SAMPLE_SAR_BEFORE, SAMPLE_SAR_AFTER]
+    if not all(p.exists() for p in samples):
+        raise HTTPException(
+            status_code=500,
+            detail="Bundled sample data missing. Run scripts/fetch_valencia_data.py "
+                   "and scripts/fetch_sar_valencia.py")
+    _brick2_gate(SAMPLE_BEFORE, SAMPLE_AFTER, SAMPLE_BEFORE.name, SAMPLE_AFTER.name)
+    result = _fusion_stats(SAMPLE_BEFORE, SAMPLE_AFTER,
+                           SAMPLE_SAR_BEFORE, SAMPLE_SAR_AFTER)
+    result["overlay_url"] = "/api/sample/fusion/preview"
+    return result
+
+
+@app.get("/api/sample/fusion/preview")
+def sample_fusion_preview() -> Response:
+    samples = [SAMPLE_BEFORE, SAMPLE_AFTER, SAMPLE_SAR_BEFORE, SAMPLE_SAR_AFTER]
+    if not all(p.exists() for p in samples):
+        raise HTTPException(status_code=404, detail="Sample fusion overlay not found.")
+    return Response(
+        render_fusion_overlay(SAMPLE_BEFORE, SAMPLE_AFTER,
+                              SAMPLE_SAR_BEFORE, SAMPLE_SAR_AFTER),
+        media_type="image/png", headers={"Cache-Control": "no-store"})
