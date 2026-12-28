@@ -57,7 +57,7 @@ app = FastAPI(title="Pramaan", version="0.1.0")
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "bricks": [1, 2, 3, 4]}
+    return {"status": "ok", "bricks": [1, 2, 3, 4, 5]}
 
 
 @app.get("/")
@@ -288,7 +288,8 @@ def sample_fusion_preview() -> Response:
 DEFAULT_QUESTION = "Where did the floodwater spread, and which villages are cut off?"
 
 
-def _run_ask(question: str, s2b: Path, s2a: Path, sarb: Path, sara: Path) -> dict:
+def _run_ask(question: str, s2b: Path, s2a: Path,
+             sarb: Path | None, sara: Path | None) -> dict:
     _brick2_gate(s2b, s2a, s2b.name, s2a.name)  # refusal before any AI call
     config = provider_config()
     if config is None:
@@ -297,11 +298,11 @@ def _run_ask(question: str, s2b: Path, s2a: Path, sarb: Path, sara: Path) -> dic
             detail="AI engine not configured: set OPENROUTER_API_KEY (dev) "
                    "or NEBIUS_API_KEY (submission) in PRAMAAN/.env.")
     try:
-        facts, trace = build_facts(s2b, s2a, sarb, sara)
+        facts, trace = build_facts(question, s2b, s2a, sarb, sara)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
-        result = engine_ask(question, facts, trace, s2b, s2a, sarb, sara, config)
+        result = engine_ask(question, facts, trace, s2b, s2a, sarb, sara)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=f"AI call failed: {exc}") from exc
     return result
@@ -323,17 +324,28 @@ def sample_ask(question: str = DEFAULT_QUESTION) -> dict:
 
 @app.post("/api/ask")
 async def ask(s2_before: UploadFile = File(...), s2_after: UploadFile = File(...),
-              sar_before: UploadFile = File(...), sar_after: UploadFile = File(...),
+              sar_before: UploadFile | None = File(default=None),
+              sar_after: UploadFile | None = File(default=None),
               question: str = Form(DEFAULT_QUESTION)) -> dict:
     token = uuid.uuid4().hex
     work = UPLOAD_ROOT / token
-    paths = {"s2_before": work / "s2_before.tif", "s2_after": work / "s2_after.tif",
-             "sar_before": work / "sar_before.tif", "sar_after": work / "sar_after.tif"}
-    for upload, key in [(s2_before, "s2_before"), (s2_after, "s2_after"),
-                        (sar_before, "sar_before"), (sar_after, "sar_after")]:
+    paths: dict[str, Path | None] = {
+        "s2_before": work / "s2_before.tif", "s2_after": work / "s2_after.tif",
+        "sar_before": work / "sar_before.tif" if sar_before else None,
+        "sar_after": work / "sar_after.tif" if sar_after else None}
+    for upload, key in [(s2_before, "s2_before"), (s2_after, "s2_after")]:
         await _save_upload(upload, paths[key])
         _validate_raster(paths[key], upload.filename or key)
+    for upload, key in [(sar_before, "sar_before"), (sar_after, "sar_after")]:
+        if upload is not None:
+            await _save_upload(upload, paths[key])
+            _validate_raster(paths[key], upload.filename or key)
     result = _run_ask(question, paths["s2_before"], paths["s2_after"],
                       paths["sar_before"], paths["sar_after"])
-    result["overlay_url"] = f"/api/fusion/preview/{token}"
+    if paths["sar_before"]:
+        result["overlay_url"] = f"/api/fusion/preview/{token}"
+    else:  # Brick 2 overlay endpoint expects before.tif/after.tif names
+        (work / "before.tif").write_bytes(paths["s2_before"].read_bytes())
+        (work / "after.tif").write_bytes(paths["s2_after"].read_bytes())
+        result["overlay_url"] = f"/api/masks/preview/{token}"
     return result

@@ -21,10 +21,12 @@ Radar (Sentinel-1) then covers the cloudy parts as a labelled
 candidate layer — areas are split by evidence source and disagreements
 shown, never merged into one silent number.
 
-Finally, ask a plain-English question: the engine answers only from
-those measured facts, with the evidence map, its limits, and an
-execution trace beside the answer. It says "not measured" rather
-than invent village names or totals under clouds.
+Finally, ask a plain-English question: a deterministic controller
+picks the tools for your question and data, the engine answers only
+from those measured facts, and a numeric verifier checks every
+number in the draft before you see it — with the evidence map, its
+limits, and an execution trace beside the answer. It says "not
+measured" rather than invent village names or totals under clouds.
 
 ![Brick 4 answering on the bundled Valencia pair: plain-English answer
 from measured facts only, with the fused evidence map and the

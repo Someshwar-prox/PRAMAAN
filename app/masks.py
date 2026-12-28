@@ -68,6 +68,13 @@ def compute_masks(before_path: Path, after_path: Path) -> dict:
     def km2(mask: np.ndarray) -> float:
         return round(float(mask.sum()) * px_m2 / 1e6, 3)
 
+    def ndvi(r, n):
+        return (n.astype(np.float32) - r) / (n.astype(np.float32) + r + 1e-6)
+
+    ndvi_b, ndvi_a = ndvi(rb, nb), ndvi(ra, na)
+    ndvi_before = round(float(ndvi_b[clear].mean()), 4) if clear.any() else None
+    ndvi_after = round(float(ndvi_a[clear].mean()), 4) if clear.any() else None
+
     sensitivity = []
     for t in SENSITIVITY_THRESHOLDS:
         sensitivity.append({
@@ -89,6 +96,10 @@ def compute_masks(before_path: Path, after_path: Path) -> dict:
         "cloud_excluded_either_pct": round(float((cloud_b | cloud_a).mean()) * 100, 2),
         "primary": sensitivity[SENSITIVITY_THRESHOLDS.index(PRIMARY_THRESHOLD)],
         "sensitivity": sensitivity,
+        "ndvi_clear_mean_before": ndvi_before,
+        "ndvi_clear_mean_after": ndvi_after,
+        "ndvi_clear_delta": (round(ndvi_after - ndvi_before, 4)
+                             if ndvi_before is not None and ndvi_after is not None else None),
         "_masks": {  # internal, stripped before API responses
             "clear": clear,
             "gain": clear & (wa >= PRIMARY_THRESHOLD) & (wb < PRIMARY_THRESHOLD),

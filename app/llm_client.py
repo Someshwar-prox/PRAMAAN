@@ -1,12 +1,17 @@
 """Provider-configurable chat-completions client (Brick 4).
 
-One OpenAI-compatible call path for both providers:
-- Development: OpenRouter free tier (key OPENROUTER_API_KEY) while
-  Nebius credits are conserved for the submission.
+One OpenAI-compatible call path for all providers:
 - Submission: Nebius Token Factory DIRECT (key NEBIUS_API_KEY) --
   required by the hackathon rules (no third-party router for the
-  submitted project's inference). Nebius takes precedence whenever
-  its key is present.
+  submitted project's inference). When the Nebius key is present it
+  is the ONLY provider tried (no silent dev fallback).
+- Development (no Nebius key): NVIDIA NIM direct (NVIDIA_API_KEY)
+  first; OpenRouter free tier (OPENROUTER_API_KEY) is the fallback,
+  used only if NVIDIA fails to generate a response (quota/429/402,
+  5xx, timeout, network). (Verified 2026-12-28: NIM text calls work;
+  its image path currently returns the same upstream "content safety
+  screening unavailable" 503 as OpenRouter, so the engine's
+  facts-only fallback remains essential.)
 
 Keys are read from the environment only (see .env handling in
 main.py). They are never returned, logged, or included in traces.
@@ -22,27 +27,45 @@ import requests
 TIMEOUT_S = 120
 
 
-def provider_config() -> dict | None:
+def provider_configs() -> list[dict]:
+    """Ordered providers to try. Nebius present -> Nebius ONLY."""
     nebius_key = os.environ.get("NEBIUS_API_KEY", "").strip()
     if nebius_key:
-        return {
+        return [{
             "provider": "nebius-token-factory",
             "base_url": os.environ.get(
                 "LLM_BASE_URL", "https://api.tokenfactory.nebius.com/v1"),
             "model": os.environ.get("LLM_MODEL", "nvidia/Nemotron-3.5-Super-VL"),
             "api_key": nebius_key,
-        }
+        }]
+    configs = []
+    nv_key = os.environ.get("NVIDIA_API_KEY", "").strip()
+    if nv_key:
+        configs.append({
+            "provider": "nvidia-dev",
+            "base_url": os.environ.get(
+                "LLM_BASE_URL", "https://integrate.api.nvidia.com/v1"),
+            "model": os.environ.get(
+                "LLM_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+            "api_key": nv_key,
+        })
     or_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if or_key:
-        return {
+        configs.append({
             "provider": "openrouter-dev",
             "base_url": os.environ.get(
                 "LLM_BASE_URL", "https://openrouter.ai/api/v1"),
             "model": os.environ.get(
                 "LLM_MODEL", "nvidia/nemotron-3.5-super-vl:free"),
             "api_key": or_key,
-        }
-    return None
+        })
+    return configs
+
+
+def provider_config() -> dict | None:
+    """First-choice provider (back-compat helper), or None if unconfigured."""
+    configs = provider_configs()
+    return configs[0] if configs else None
 
 
 def chat_completion(messages: list[dict], config: dict) -> tuple[str, dict, float]:

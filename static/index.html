@@ -89,10 +89,12 @@ with the map. SAR inputs must already be on the optical grid
 <div id="results3"></div>
 
 <hr>
-<h2>Brick 4 — ask in plain English</h2>
-<p class="sub">The engine answers <em>only</em> from the measured facts of
-Bricks 1–3 (shown beside the answer so you can check it). It must say
-"not measured" rather than invent — try asking about villages.</p>
+<h2>Brick 4–5 — ask in plain English (routed + verified)</h2>
+<p class="sub">A deterministic controller picks which tools run for your
+question and data; the engine answers <em>only</em> from the measured
+facts (shown beside the answer), and a numeric verifier checks every
+number in the draft before you see it. Try asking about villages or
+rainfall — it must say what is not measured.</p>
 <label>Your question<br>
   <textarea id="q4" rows="2" cols="80">Where did the floodwater spread, and which villages are cut off?</textarea>
 </label>
@@ -292,7 +294,9 @@ function renderBrick4(d) {
     <div class="panels"><div class="panel">
       <h3>Answer</h3>
       <p style="white-space:pre-wrap">${d.answer.replace(/</g, '&lt;')}</p>
-      <p class="meta">Provider: ${d.provider} · Model: ${d.model} ·
+      <p class="meta">Intent: ${d.facts.intent} · Answer source: ${d.answer_source} ·
+        Verifier: ${d.verifier.passed ? 'passed' : 'fallback'} (${d.verifier.checked} numbers checked)<br>
+        Provider: ${d.provider} · Model: ${d.model} ·
         ${d.elapsed_s}s${d.usage && d.usage.total_tokens ? ' · ' + d.usage.total_tokens + ' tokens' : ''}</p>
       <h4>Execution trace</h4><ul>${trace}</ul>
     </div><div class="panel">
