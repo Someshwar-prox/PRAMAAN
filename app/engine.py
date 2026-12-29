@@ -67,6 +67,7 @@ def build_facts(question: str, s2_before: Path, s2_after: Path,
 
     facts: dict = {
         "schema_version": 2,
+        "footprint_lonlat": pair["before"]["bounds_lonlat"],
         "intent": plan["intent"],
         "tools_run": plan["tools_run"],
         "tools_skipped": plan["tools_skipped"],
