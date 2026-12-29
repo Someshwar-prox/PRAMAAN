@@ -883,25 +883,6 @@ try {
   }
   map.on('load', addAoiLayers);
 
-  const presets = {
-    valencia: {center: [-0.45, 39.42]},
-    assam: {center: [95.15, 27.45]},
-  };
-  for (const [name, p] of Object.entries(presets)) {
-    const el = document.createElement('button');
-    el.type = 'button';
-    el.textContent = name === 'valencia' ? 'Valencia' : 'Assam';
-    el.style.cssText = 'background:#17191c;color:#e8e6df;border:1px solid #e69f00;border-radius:4px;padding:0.2rem 0.6rem;font-size:0.8rem;cursor:pointer';
-    el.setAttribute('aria-label', `Show ${name} preset`);
-    el.addEventListener('click', () => {
-      const sel = document.getElementById('presetSel');
-      sel.value = name;
-      sel.dispatchEvent(new Event('change'));
-      setTimeout(() => drawAoi(true), 0);
-    });
-    new maplibregl.Marker({element: el}).setLngLat(p.center).addTo(map);
-  }
-
   document.getElementById('presetSel').addEventListener('change', () => {
     setTimeout(() => { drawAoi(true); schedulePreflight(); }, 0);
   });
