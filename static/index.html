@@ -22,6 +22,11 @@
   .map-pill { position: absolute; left: 50%; top: 0.7rem; transform: translateX(-50%);
     background: rgba(13,18,25,0.92); border: 1px solid #2b3b52; border-radius: 999px;
     padding: 0.3rem 0.8rem; font-size: 0.85rem; z-index: 3; }
+  .layer-card { position: absolute; right: 0.7rem; top: 0.7rem; z-index: 4;
+    background: rgba(13,18,25,0.94); border: 1px solid #2b3b52; border-radius: 10px;
+    padding: 0.6rem 0.8rem; font-size: 0.85rem; display: grid; gap: 0.3rem; min-width: 190px; }
+  .layer-card[hidden] { display: none; }
+  .layer-card label { display: flex; gap: 0.45rem; align-items: center; }
   .map-fallback { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     text-align: center; padding: 2rem; color: #9fb0c3; }
   .map-fallback[hidden] { display: none; }
@@ -206,6 +211,14 @@ rainfall — it must say what is not measured.</p>
     All measurement controls in the left panel still work.</p>
   </div>
   <div id="aoiPill" class="map-pill" hidden></div>
+  <div id="layerCard" class="layer-card" hidden aria-label="Map layers">
+    <strong>Layers</strong>
+    <label><input type="checkbox" id="layerBefore" checked> Before imagery</label>
+    <label><input type="checkbox" id="layerAfter" checked> After imagery</label>
+    <label><input type="checkbox" id="layerEvidence" checked> Evidence (water / SAR)</label>
+    <label>After opacity <input type="range" id="compareRange" min="0" max="100" value="55"></label>
+    <span class="meta">Cyan = new water (SAR under cloud) · Yellow = both agree · Magenta = optical only · Orange = SAR only (clear)</span>
+  </div>
 </main>
 </div>
 
@@ -253,6 +266,14 @@ document.getElementById('fetchBtn').addEventListener('click', async () => {
     fetchStatus.textContent = 'Fetched. Manifest:';
     const checksResp = await fetch(`/api/fetch/${currentJob}/checks`);
     const checks = await checksResp.json();
+    if (checksResp.ok && window.__pramaanMap?.addEvidenceLayers) {
+      window.__pramaanMap.addEvidenceLayers({
+        beforeUrl: `/api/fetch/${currentJob}/preview/before`,
+        afterUrl: `/api/fetch/${currentJob}/preview/after`,
+        evidenceUrl: `/api/fetch/${currentJob}/fusion/preview`,
+        bounds: checks.before.bounds_lonlat,
+      });
+    }
     const pairHtml = checksResp.ok
       ? checks.pair_checks.map(c =>
           `<div class="check ${c.status}"><span class="badge">${c.status}</span> <strong>${c.name}</strong> — ${c.detail}</div>`).join('')
@@ -857,7 +878,47 @@ try {
   for (const id of ['f_bstart', 'f_bend', 'f_astart', 'f_aend', 'f_cloud']) {
     document.getElementById(id).addEventListener('change', schedulePreflight);
   }
-  window.__pramaanMap = {getMap: () => map, drawAoi,
+  function addEvidenceLayers({beforeUrl, afterUrl, evidenceUrl, bounds}) {
+    if (!map || !aoiReady) return;
+    const coords = [[bounds[0], bounds[3]], [bounds[2], bounds[3]],
+                    [bounds[2], bounds[1]], [bounds[0], bounds[1]]];
+    const specs = [
+      ['layer-before', beforeUrl, 1.0],
+      ['layer-after', afterUrl, Number(document.getElementById('compareRange').value) / 100],
+      ['layer-evidence', evidenceUrl, 1.0],
+    ];
+    for (const [id, url] of specs) {
+      if (map.getLayer(id)) map.removeLayer(id);
+      if (map.getSource(id)) map.removeSource(id);
+      map.addSource(id, {type: 'image', url: new URL(url, location.origin).href, coordinates: coords});
+      map.addLayer({id, type: 'raster', source: id,
+        paint: {'raster-opacity': specs.find(s => s[0] === id)[2], 'raster-fade-duration': 0}});
+    }
+    document.getElementById('layerCard').hidden = false;
+    map.fitBounds([[bounds[0], bounds[1]], [bounds[2], bounds[3]]],
+      {padding: 50, duration: reducedMotion ? 0 : 1200});
+  }
+  function setLayerOpacity(id, v) {
+    if (map && map.getLayer(id)) map.setPaintProperty(id, 'raster-opacity', v);
+  }
+  function bindLayerCard() {
+    const bind = (chkId, layerId) => {
+      document.getElementById(chkId).addEventListener('change', (e) => {
+        if (map && map.getLayer(layerId)) {
+          map.setLayoutProperty(layerId, 'visibility', e.target.checked ? 'visible' : 'none');
+        }
+      });
+    };
+    bind('layerBefore', 'layer-before');
+    bind('layerAfter', 'layer-after');
+    bind('layerEvidence', 'layer-evidence');
+    document.getElementById('compareRange').addEventListener('input', (e) => {
+      setLayerOpacity('layer-after', Number(e.target.value) / 100);
+    });
+  }
+  bindLayerCard();
+
+  window.__pramaanMap = {getMap: () => map, drawAoi, addEvidenceLayers,
     setBbox: (b) => {
       applyBbox(b, true);
       map.fitBounds([[b[0], b[1]], [b[2], b[3]]],
