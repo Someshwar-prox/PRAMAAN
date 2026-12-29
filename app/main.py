@@ -14,9 +14,10 @@ from pathlib import Path
 import os
 
 import rasterio
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 
+from app.autofetch import fetch_job
 from app.engine import ask as engine_ask
 from app.engine import build_facts
 from app.geo_checks import analyse_pair
@@ -32,6 +33,7 @@ SAMPLE_AFTER = BASE_DIR / "data" / "valencia" / "after_20241031.tif"
 SAMPLE_SAR_BEFORE = BASE_DIR / "data" / "valencia" / "sar_before_20241020.tif"
 SAMPLE_SAR_AFTER = BASE_DIR / "data" / "valencia" / "sar_after_20241101.tif"
 UPLOAD_ROOT = BASE_DIR / "uploads"
+FETCH_ROOT = BASE_DIR / "cache" / "fetches"
 
 
 def _load_dotenv() -> None:
@@ -348,4 +350,99 @@ async def ask(s2_before: UploadFile = File(...), s2_after: UploadFile = File(...
         (work / "before.tif").write_bytes(paths["s2_before"].read_bytes())
         (work / "after.tif").write_bytes(paths["s2_after"].read_bytes())
         result["overlay_url"] = f"/api/masks/preview/{token}"
+    return result
+
+
+def _job_dir(job_id: str) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise HTTPException(status_code=404, detail="Fetch job not found.")
+    job_dir = FETCH_ROOT / job_id
+    if not (job_dir / "optical_before.tif").exists():
+        raise HTTPException(status_code=404, detail="Fetch job not found.")
+    return job_dir
+
+
+@app.post("/api/fetch")
+def fetch_scenes(payload: dict = Body(...)) -> dict:
+    job_id = uuid.uuid4().hex
+    job_dir = FETCH_ROOT / job_id
+    try:
+        manifest = fetch_job(payload, job_dir)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502, detail=f"Catalogue fetch failed: {exc}") from exc
+    return {"job_id": job_id, "manifest": manifest}
+
+
+@app.get("/api/fetch/{job_id}/checks")
+def fetch_checks(job_id: str) -> dict:
+    job_dir = _job_dir(job_id)
+    result = analyse_pair(job_dir / "optical_before.tif",
+                          job_dir / "optical_after.tif",
+                          "optical_before.tif", "optical_after.tif")
+    result["before"]["preview_url"] = f"/api/fetch/{job_id}/preview/before"
+    result["after"]["preview_url"] = f"/api/fetch/{job_id}/preview/after"
+    return result
+
+
+@app.get("/api/fetch/{job_id}/preview/{which}")
+def fetch_preview(job_id: str, which: str) -> Response:
+    if which not in ("before", "after"):
+        raise HTTPException(status_code=404, detail="Preview not found.")
+    path = _job_dir(job_id) / f"optical_{which}.tif"
+    return Response(render_preview(path), media_type="image/png",
+                    headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/fetch/{job_id}/masks")
+def fetch_masks(job_id: str) -> dict:
+    job_dir = _job_dir(job_id)
+    try:
+        stats = compute_masks(job_dir / "optical_before.tif",
+                              job_dir / "optical_after.tif")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    stats.pop("_masks", None)
+    stats["overlay_url"] = f"/api/fetch/{job_id}/masks/preview"
+    return stats
+
+
+@app.get("/api/fetch/{job_id}/masks/preview")
+def fetch_masks_preview(job_id: str) -> Response:
+    job_dir = _job_dir(job_id)
+    return Response(
+        render_overlay(job_dir / "optical_before.tif", job_dir / "optical_after.tif"),
+        media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/fetch/{job_id}/fusion")
+def fetch_fusion(job_id: str) -> dict:
+    job_dir = _job_dir(job_id)
+    _brick2_gate(job_dir / "optical_before.tif", job_dir / "optical_after.tif",
+                 "optical_before.tif", "optical_after.tif")
+    result = _fusion_stats(job_dir / "optical_before.tif", job_dir / "optical_after.tif",
+                           job_dir / "sar_before.tif", job_dir / "sar_after.tif")
+    result["overlay_url"] = f"/api/fetch/{job_id}/fusion/preview"
+    return result
+
+
+@app.get("/api/fetch/{job_id}/fusion/preview")
+def fetch_fusion_preview(job_id: str) -> Response:
+    job_dir = _job_dir(job_id)
+    return Response(
+        render_fusion_overlay(job_dir / "optical_before.tif",
+                              job_dir / "optical_after.tif",
+                              job_dir / "sar_before.tif", job_dir / "sar_after.tif"),
+        media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/fetch/{job_id}/ask")
+def fetch_ask(job_id: str, question: str = DEFAULT_QUESTION) -> dict:
+    job_dir = _job_dir(job_id)
+    result = _run_ask(question, job_dir / "optical_before.tif",
+                      job_dir / "optical_after.tif",
+                      job_dir / "sar_before.tif", job_dir / "sar_after.tif")
+    result["overlay_url"] = f"/api/fetch/{job_id}/fusion/preview"
     return result

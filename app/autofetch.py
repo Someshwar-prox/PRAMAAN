@@ -1,0 +1,299 @@
+"""Auto-fetch Sentinel scenes by place + dates (STAC -> canonical files).
+
+Scene selection is deterministic and reported in the manifest:
+- Optical: same-tile before/after pair minimising the time gap
+  across the user's windows (tightest bracket around the event),
+  subject to the cloud-cover cap; ties broken by cloud cover.
+- SAR: same relative-orbit before/after pair (latest before pass,
+  earliest after pass within the windows), slices merged.
+
+Fetched COGs are window-clipped to the requested bbox (range reads,
+no full-tile downloads). SAR is reprojected onto the optical grid so
+downstream Bricks 1-3 consume exactly the prepared contract they
+already expect. Results are cached per job under cache/fetches/.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+import rasterio
+from rasterio.enums import Resampling
+from rasterio.warp import reproject, transform_bounds
+from rasterio.windows import Window, from_bounds, transform as window_transform
+
+STAC_SEARCH = "https://planetarycomputer.microsoft.com/api/stac/v1/search"
+SIGN_ENDPOINT = "https://planetarycomputer.microsoft.com/api/sas/v1/sign?href={href}"
+MAX_CANONICAL_PIXELS = 16_000_000  # ~4000x4000 at 10 m; bigger areas need async jobs (later)
+
+
+def _signed(href: str) -> str:
+    url = SIGN_ENDPOINT.format(href=urllib.parse.quote(href, safe=""))
+    req = urllib.request.Request(url, headers={"User-Agent": "pramaan/0.1"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)["href"]
+
+
+def _stac_search(collection: str, bbox: list[float], dt: str, limit: int = 200) -> list[dict]:
+    body = json.dumps({"collections": [collection], "bbox": bbox,
+                       "datetime": dt, "limit": limit}).encode()
+    req = urllib.request.Request(
+        STAC_SEARCH, data=body,
+        headers={"Content-Type": "application/json", "User-Agent": "pramaan/0.1"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.load(r)["features"]
+
+
+def _tile_of(item_id: str) -> str | None:
+    m = re.search(r"_(T\w{5})_", item_id)
+    return m.group(1) if m else None
+
+
+def _cloud(item: dict) -> float:
+    v = item["properties"].get("eo:cloud_cover")
+    return float(v) if v is not None else 100.0
+
+
+def _parse_dt(s: str) -> datetime:
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def _coverage(item: dict, bbox: list[float]) -> float:
+    b = item.get("bbox") or []
+    if len(b) != 4:
+        return 0.0
+    ix = max(0.0, min(b[2], bbox[2]) - max(b[0], bbox[0]))
+    iy = max(0.0, min(b[3], bbox[3]) - max(b[1], bbox[1]))
+    area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
+    return (ix * iy / area) if area > 0 else 0.0
+
+
+def select_optical_pair(before_items: list[dict], after_items: list[dict],
+                        max_cloud: float, bbox: list[float] | None = None) -> tuple[dict, dict]:
+    def by_tile(items):
+        out: dict[str, list[dict]] = {}
+        for it in items:
+            # Require the tile to actually cover the requested box,
+            # not merely touch its edge (sliver-pair trap).
+            if bbox is not None and _coverage(it, bbox) < 0.8:
+                continue
+            t = _tile_of(it["id"])
+            if t:
+                out.setdefault(t, []).append(it)
+        return out
+
+    b_tiles, a_tiles = by_tile(before_items), by_tile(after_items)
+    best = None
+    for tile in sorted(set(b_tiles) & set(a_tiles)):
+        for b in b_tiles[tile]:
+            if _cloud(b) > max_cloud:
+                continue
+            for a in a_tiles[tile]:
+                if _cloud(a) > max_cloud:
+                    continue
+                gap = (_parse_dt(a["properties"]["datetime"])
+                       - _parse_dt(b["properties"]["datetime"])).days
+                if gap <= 0:
+                    continue
+                score = (gap, max(_cloud(b), _cloud(a)), _cloud(b) + _cloud(a))
+                if best is None or score < best[0]:
+                    best = (score, b, a)
+    if best is None:
+        raise ValueError(
+            "No same-tile Sentinel-2 pair found in the date windows "
+            f"at cloud cover < {max_cloud}% covering at least 80% of the box. "
+            "Widen the windows, raise max cloud, or adjust the box (it may "
+            "straddle a tile boundary).")
+    return best[1], best[2]
+
+
+def select_sar_pair(before_items: list[dict], after_items: list[dict]) -> tuple[int, list[dict], list[dict]]:
+    def by_orbit(items):
+        out: dict[int, list[dict]] = {}
+        for it in items:
+            orb = it["properties"].get("sat:relative_orbit")
+            if orb is not None:
+                out.setdefault(int(orb), []).append(it)
+        return out
+
+    b_orb, a_orb = by_orbit(before_items), by_orbit(after_items)
+    common = sorted(set(b_orb) & set(a_orb))
+    if not common:
+        raise ValueError("No same-relative-orbit Sentinel-1 pair found in the date windows.")
+    best = None
+    for orb in common:
+        b_date = max(_parse_dt(i["properties"]["datetime"]).date() for i in b_orb[orb])
+        a_date = min(_parse_dt(i["properties"]["datetime"]).date() for i in a_orb[orb])
+        gap = (a_date - b_date).days
+        if gap <= 0:
+            continue
+        if best is None or gap < best[0]:
+            b_items = [i for i in b_orb[orb]
+                       if _parse_dt(i["properties"]["datetime"]).date() == b_date]
+            a_items = [i for i in a_orb[orb]
+                       if _parse_dt(i["properties"]["datetime"]).date() == a_date]
+            best = (gap, orb, b_items, a_items)
+    if best is None:
+        raise ValueError("Sentinel-1 pairs exist but none has after-date later than before-date.")
+    return best[1], best[2], best[3]
+
+
+def _item(collection: str, item_id: str) -> dict:
+    body = json.dumps({"collections": [collection], "ids": [item_id]}).encode()
+    req = urllib.request.Request(
+        STAC_SEARCH, data=body,
+        headers={"Content-Type": "application/json", "User-Agent": "pramaan/0.1"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)["features"][0]
+
+
+def _read_to_canonical(href: str, canonical: dict, bbox_ll: list[float],
+                       resampling=Resampling.nearest, dtype=np.uint16) -> np.ndarray:
+    """Read a COG window for bbox and align it to the canonical grid."""
+    signed_url = _signed(href)
+    with rasterio.open(signed_url) as src:
+        # Some Sentinel-1 COGs carry no CRS metadata; their pixel
+        # coordinates are in the scene UTM zone, which for a given AOI
+        # is the optical grid's CRS. Fall back to it (documented
+        # assumption, spike-verified on Valencia orbit 110).
+        effective_crs = src.crs or canonical["crs"]
+        bounds = transform_bounds("EPSG:4326", effective_crs, *bbox_ll)
+        # Clip to this slice/tile's own extent (partial coverage is normal).
+        clipped = (max(bounds[0], src.bounds.left), max(bounds[1], src.bounds.bottom),
+                   min(bounds[2], src.bounds.right), min(bounds[3], src.bounds.top))
+        if clipped[0] >= clipped[2] or clipped[1] >= clipped[3]:
+            return np.zeros(canonical["shape"], dtype=dtype)
+        win = from_bounds(*clipped, transform=src.transform)
+        win = win.intersection(Window(0, 0, src.width, src.height))
+        win = win.round_offsets().round_lengths()
+        arr = src.read(1, window=win)
+        src_transform = window_transform(win, src.transform)
+        if arr.shape == canonical["shape"] and src_transform == canonical["transform"] \
+                and src.crs == canonical["crs"]:
+            return arr.astype(dtype, copy=False)
+        dst = np.zeros(canonical["shape"], dtype=dtype)
+        reproject(source=arr, destination=dst,
+                  src_transform=src_transform, src_crs=effective_crs,
+                  src_nodata=src.nodata,
+                  dst_transform=canonical["transform"], dst_crs=canonical["crs"],
+                  dst_nodata=0, resampling=resampling)
+        return dst
+
+
+def _canonical_from_asset(href: str, bbox_ll: list[float]) -> tuple[dict, int]:
+    """Canonical grid (shape/transform/crs) from the before-optical B04 window."""
+    with rasterio.open(_signed(href)) as src:
+        bounds = transform_bounds("EPSG:4326", src.crs, *bbox_ll)
+        clipped = (max(bounds[0], src.bounds.left), max(bounds[1], src.bounds.bottom),
+                   min(bounds[2], src.bounds.right), min(bounds[3], src.bounds.top))
+        win = from_bounds(*clipped, transform=src.transform)
+        win = win.intersection(Window(0, 0, src.width, src.height))
+        win = win.round_offsets().round_lengths()
+        canonical = {"shape": (win.height, win.width),
+                     "transform": window_transform(win, src.transform),
+                     "crs": src.crs}
+        return canonical, int(win.height) * int(win.width)
+
+
+def fetch_job(payload: dict, job_dir: Path) -> dict:
+    bbox = [float(x) for x in payload["bbox"]]
+    if not (-180 <= bbox[0] < bbox[2] <= 180 and -90 <= bbox[1] < bbox[3] <= 90):
+        raise ValueError(f"Invalid bbox (need minlon<maxlon, minlat<maxlat within WGS84): {bbox}")
+    max_cloud = float(payload.get("max_cloud_pct", 30))
+    before_dt = f"{payload['before_start']}T00:00:00Z/{payload['before_end']}T23:59:59Z"
+    after_dt = f"{payload['after_start']}T00:00:00Z/{payload['after_end']}T23:59:59Z"
+
+    b_items = _stac_search("sentinel-2-l2a", bbox, before_dt)
+    a_items = _stac_search("sentinel-2-l2a", bbox, after_dt)
+    if not b_items or not a_items:
+        raise ValueError("Catalogue returned no Sentinel-2 scenes for one of the windows.")
+    opt_b, opt_a = select_optical_pair(b_items, a_items, max_cloud, bbox)
+
+    sar_b_items = _stac_search("sentinel-1-grd", bbox, before_dt)
+    sar_a_items = _stac_search("sentinel-1-grd", bbox, after_dt)
+    orbit, sar_b, sar_a = select_sar_pair(sar_b_items, sar_a_items)
+
+    canonical, n_px = _canonical_from_asset(opt_b["assets"]["B04"]["href"], bbox)
+    if n_px > MAX_CANONICAL_PIXELS:
+        raise ValueError(
+            f"AOI too large at 10 m ({canonical['shape'][1]}x{canonical['shape'][0]} px > "
+            f"{MAX_CANONICAL_PIXELS}). Shrink the bbox; state-scale fetching needs async jobs.")
+
+    job_dir.mkdir(parents=True, exist_ok=True)
+    profile = {"driver": "GTiff", "height": canonical["shape"][0],
+               "width": canonical["shape"][1], "transform": canonical["transform"],
+               "crs": canonical["crs"], "compress": "deflate"}
+
+    def write_optical(item: dict, dest: Path) -> None:
+        bands = []
+        for key in ("B04", "B03", "B02", "B08"):
+            bands.append(_read_to_canonical(item["assets"][key]["href"], canonical, bbox,
+                                            Resampling.nearest))
+        bands.append(_read_to_canonical(item["assets"]["SCL"]["href"], canonical, bbox,
+                                         Resampling.nearest))
+        with rasterio.open(dest, "w", count=5, dtype="uint16", **profile) as out:
+            for i, arr in enumerate(bands, start=1):
+                out.write(arr, i)
+
+    def _reproject_slice(href: str) -> np.ndarray:
+        """Warp a whole SAR slice band onto the canonical grid.
+
+        Sentinel-1 slices are rotated swaths in a rectangular raster;
+        window-reading them in native geometry can land in nodata.
+        Warping the band directly (as in scripts/fetch_sar_valencia.py,
+        spike-verified) handles the rotation correctly.
+        """
+        dst = np.zeros(canonical["shape"], dtype=np.float32)
+        with rasterio.open(_signed(href)) as src:
+            reproject(source=rasterio.band(src, 1), destination=dst,
+                      dst_transform=canonical["transform"], dst_crs=canonical["crs"],
+                      dst_nodata=0, resampling=Resampling.average)
+        return dst
+
+    def write_sar(items: list[dict], dest: Path) -> None:
+        out_bands = []
+        for pol in ("vv", "vh"):
+            merged = None
+            for it in items:
+                arr = _reproject_slice(it["assets"][pol]["href"])
+                if merged is None:
+                    merged = arr
+                else:
+                    take = arr > 0
+                    merged[take] = arr[take]
+            out_bands.append(np.clip(np.nan_to_num(merged), 0, 65535).astype(np.uint16))
+        with rasterio.open(dest, "w", count=2, dtype="uint16", **profile) as out:
+            for i, arr in enumerate(out_bands, start=1):
+                out.write(arr, i)
+
+    write_optical(opt_b, job_dir / "optical_before.tif")
+    write_optical(opt_a, job_dir / "optical_after.tif")
+    write_sar(sar_b, job_dir / "sar_before.tif")
+    write_sar(sar_a, job_dir / "sar_after.tif")
+
+    def scene(item):
+        return {"id": item["id"], "datetime": item["properties"].get("datetime"),
+                "cloud_cover_pct": item["properties"].get("eo:cloud_cover")}
+
+    manifest = {
+        "bbox_lonlat": bbox,
+        "windows": {"before": [payload["before_start"], payload["before_end"]],
+                    "after": [payload["after_start"], payload["after_end"]]},
+        "optical_before": scene(opt_b),
+        "optical_after": scene(opt_a),
+        "sar_relative_orbit": orbit,
+        "sar_before_items": [i["id"] for i in sar_b],
+        "sar_after_items": [i["id"] for i in sar_a],
+        "grid": {"width": canonical["shape"][1], "height": canonical["shape"][0],
+                 "crs": str(canonical["crs"])},
+        "files": ["optical_before.tif", "optical_after.tif",
+                  "sar_before.tif", "sar_after.tif"],
+    }
+    (job_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    return manifest

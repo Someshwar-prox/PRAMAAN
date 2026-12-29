@@ -7,7 +7,11 @@ needing GIS expertise.
 
 ## What works now
 
-Upload a "before" and an "after" satellite image (GeoTIFF). Pramaan
+No files handy? Pick a place and before/after dates: Pramaan fetches
+Sentinel-2 + Sentinel-1 scenes from the open catalogue, clips them to
+your box, and aligns SAR onto the optical grid automatically.
+
+Or upload a "before" and an "after" satellite image (GeoTIFF). Pramaan
 shows both previews and checks whether the pair is compatible — same
 area, same map reference, same resolution — reporting honest pass,
 warning, or fail results with the measured values.

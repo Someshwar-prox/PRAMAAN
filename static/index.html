@@ -28,6 +28,37 @@
 files, shows previews, and reports compatibility checks with measured values.
 No guesses: mismatches are flagged, not hidden.</p>
 
+<hr>
+<h2>Auto-fetch by place + dates</h2>
+<p class="sub">No files handy? Pick a preset or draw your own box (lon/lat),
+choose before/after date windows, and Pramaan fetches Sentinel-2 +
+Sentinel-1 scenes from the open catalogue, clips them to your box, and
+reprojects SAR onto the optical grid for you. The scene choices are
+shown in the manifest — nothing is silently picked.</p>
+<div class="row">
+  <label>Preset
+    <select id="presetSel">
+      <option value="valencia">Valencia flood (Oct–Nov 2024)</option>
+      <option value="assam">Assam / Brahmaputra (May→Jul 2024)</option>
+      <option value="custom">Custom box + dates</option>
+    </select></label>
+  <label>Min lon <input id="f_minlon" size="9"></label>
+  <label>Min lat <input id="f_minlat" size="9"></label>
+  <label>Max lon <input id="f_maxlon" size="9"></label>
+  <label>Max lat <input id="f_maxlat" size="9"></label>
+</div>
+<div class="row">
+  <label>Before window <input type="date" id="f_bstart"> → <input type="date" id="f_bend"></label>
+  <label>After window <input type="date" id="f_astart"> → <input type="date" id="f_aend"></label>
+  <label>Max optical cloud % <input id="f_cloud" size="4" value="30"></label>
+</div>
+<div class="row">
+  <button id="fetchBtn" type="button">Fetch scenes</button>
+  <span id="fetchStatus" class="meta"></span>
+</div>
+<div id="fetchResults"></div>
+
+<hr>
 <form id="form" class="row">
   <fieldset>
     <legend>Before (GeoTIFF)</legend>
@@ -114,6 +145,111 @@ rainfall — it must say what is not measured.</p>
 <div id="results4"></div>
 
 <script>
+const PRESETS = {
+  valencia: {bbox: [-0.55, 39.35, -0.35, 39.50], cloud: 60,
+             before: ['2024-10-20', '2024-10-28'], after: ['2024-10-29', '2024-11-05']},
+  assam: {bbox: [95.05, 27.35, 95.25, 27.55], cloud: 30,
+          before: ['2024-05-14', '2024-05-22'], after: ['2024-07-26', '2024-07-31']},
+};
+let currentJob = null;
+function applyPreset() {
+  const p = PRESETS[document.getElementById('presetSel').value];
+  if (!p) return;
+  const set = (id, v) => { document.getElementById(id).value = v; };
+  set('f_minlon', p.bbox[0]); set('f_minlat', p.bbox[1]);
+  set('f_maxlon', p.bbox[2]); set('f_maxlat', p.bbox[3]);
+  set('f_bstart', p.before[0]); set('f_bend', p.before[1]);
+  set('f_astart', p.after[0]); set('f_aend', p.after[1]);
+  set('f_cloud', p.cloud);
+}
+document.getElementById('presetSel').addEventListener('change', applyPreset);
+applyPreset();
+
+const fetchResults = document.getElementById('fetchResults');
+const fetchStatus = document.getElementById('fetchStatus');
+document.getElementById('fetchBtn').addEventListener('click', async () => {
+  const val = id => document.getElementById(id).value;
+  const payload = {
+    bbox: [val('f_minlon'), val('f_minlat'), val('f_maxlon'), val('f_maxlat')].map(Number),
+    before_start: val('f_bstart'), before_end: val('f_bend'),
+    after_start: val('f_astart'), after_end: val('f_aend'),
+    max_cloud_pct: Number(val('f_cloud') || 30),
+  };
+  fetchStatus.textContent = 'Searching catalogue and fetching scenes (can take a few minutes)…';
+  fetchResults.innerHTML = '';
+  try {
+    const resp = await fetch('/api/fetch', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload)});
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || ('Fetch failed: ' + resp.status));
+    currentJob = data.job_id;
+    const m = data.manifest;
+    fetchStatus.textContent = 'Fetched. Manifest:';
+    const checksResp = await fetch(`/api/fetch/${currentJob}/checks`);
+    const checks = await checksResp.json();
+    const pairHtml = checksResp.ok
+      ? checks.pair_checks.map(c =>
+          `<div class="check ${c.status}"><span class="badge">${c.status}</span> <strong>${c.name}</strong> — ${c.detail}</div>`).join('')
+      : `<p class="error">${checks.detail || 'checks failed'}</p>`;
+    fetchResults.innerHTML = `
+      <div class="panels">
+        <div class="panel"><h3>Optical before — ${m.optical_before.datetime} (cloud ${m.optical_before.cloud_cover_pct?.toFixed(1)}%)</h3>
+          <img src="/api/fetch/${currentJob}/preview/before" alt="fetched before preview"></div>
+        <div class="panel"><h3>Optical after — ${m.optical_after.datetime} (cloud ${m.optical_after.cloud_cover_pct?.toFixed(1)}%)</h3>
+          <img src="/api/fetch/${currentJob}/preview/after" alt="fetched after preview"></div>
+      </div>
+      <p class="meta">Optical scenes: ${m.optical_before.id}<br>${m.optical_after.id}<br>
+      SAR relative orbit ${m.sar_relative_orbit}: before ${m.sar_before_items.length} slice(s), after ${m.sar_after_items.length} slice(s) — reprojected to the optical grid (${m.grid.width}×${m.grid.height}, ${m.grid.crs}).</p>
+      ${pairHtml}
+      <div class="row">
+        <button type="button" id="fMeasure">Measure water on fetched pair</button>
+        <button type="button" id="fFuse">Fuse SAR (fetched)</button>
+      </div>
+      <label>Question for fetched scenes<br>
+        <textarea id="fq" rows="2" cols="80">Where did the floodwater spread, and which villages are cut off?</textarea></label>
+      <div class="row"><button type="button" id="fAsk">Ask about fetched scenes</button></div>
+      <div id="fetchOut"></div>`;
+    document.getElementById('fMeasure').addEventListener('click', async () => {
+      const out = document.getElementById('fetchOut');
+      out.textContent = 'Measuring…';
+      const r = await fetch(`/api/fetch/${currentJob}/masks`);
+      const d = await r.json();
+      if (!r.ok) { out.innerHTML = `<p class="error">${d.detail}</p>`; return; }
+      out.innerHTML = `<p>Clear on both dates: <strong>${(d.clear_fraction * 100).toFixed(1)}%</strong> ·
+        Optical gain (NDWI ≥ ${d.primary_threshold}): <strong>${d.primary.gain_km2} km²</strong>
+        (before ${d.primary.water_before_km2}, after ${d.primary.water_after_km2} km²)</p>
+        <img src="${d.overlay_url}" alt="fetched water overlay" style="max-width:100%">`;
+    });
+    document.getElementById('fFuse').addEventListener('click', async () => {
+      const out = document.getElementById('fetchOut');
+      out.textContent = 'Fusing…';
+      const r = await fetch(`/api/fetch/${currentJob}/fusion`);
+      const d = await r.json();
+      if (!r.ok) { out.innerHTML = `<p class="error">${d.detail}</p>`; return; }
+      const a = d.areas_km2;
+      out.innerHTML = `<p>SAR candidate under cloud: <strong>${a.sar_candidate_under_cloud} km²</strong> ·
+        both agree: ${a.both_agree_gain} km² · optical only: ${a.optical_only_gain} km² ·
+        SAR validation F1: ${d.sar_validation_on_clear.f1}</p>
+        <img src="${d.overlay_url}" alt="fetched fusion overlay" style="max-width:100%">`;
+    });
+    document.getElementById('fAsk').addEventListener('click', async () => {
+      const out = document.getElementById('fetchOut');
+      out.textContent = 'Asking (tools + AI)…';
+      const q = encodeURIComponent(document.getElementById('fq').value);
+      const r = await fetch(`/api/fetch/${currentJob}/ask?question=${q}`);
+      const d = await r.json();
+      if (!r.ok) { out.innerHTML = `<p class="error">${d.detail}</p>`; return; }
+      out.innerHTML = `<p style="white-space:pre-wrap">${d.answer.replace(/</g, '&lt;')}</p>
+        <p class="meta">Intent: ${d.facts.intent} · Verifier: ${d.verifier.passed ? 'passed' : 'fallback'} (${d.verifier.checked} numbers)</p>
+        <img src="${d.overlay_url}" alt="fetched fusion map" style="max-width:100%">`;
+    });
+  } catch (err) {
+    fetchStatus.textContent = '';
+    fetchResults.innerHTML = `<p class="error">${err.message}</p>`;
+  }
+});
+
 const results = document.getElementById('results');
 const errorBox = document.getElementById('error');
 
