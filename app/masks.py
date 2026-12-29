@@ -40,7 +40,7 @@ def _load(path: Path):
     with rasterio.open(path) as src:
         if src.count < 5:
             raise ValueError(
-                f"{path.name}: Brick 2 needs 5 bands (R, G, B, NIR, SCL); "
+                f"{path.name}: needs 5 bands (R, G, B, NIR, SCL); "
                 f"this file has {src.count}. Re-run "
                 f"scripts/fetch_valencia_data.py for bundled data.")
         bands = [src.read(i) for i in range(1, 6)]
@@ -53,7 +53,7 @@ def compute_masks(before_path: Path, after_path: Path) -> dict:
     if rb.shape != ra.shape:
         raise ValueError(
             f"Band shapes differ (before {rb.shape}, after {ra.shape}); "
-            f"alignment is required before Brick 2 can compute.")
+            f"alignment is required before computing.")
 
     def ndwi(g, n):
         return (g.astype(np.float32) - n) / (g.astype(np.float32) + n + 1e-6)

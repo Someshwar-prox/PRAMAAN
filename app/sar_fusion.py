@@ -39,7 +39,7 @@ def _sar_db(path: Path) -> tuple[np.ndarray, np.ndarray]:
     with rasterio.open(path) as src:
         if src.count < 2:
             raise ValueError(
-                f"{path.name}: Brick 3 needs SAR files with 2 bands "
+                f"{path.name}: needs SAR files with 2 bands "
                 f"(VV, VH); this file has {src.count}.")
         vv = src.read(1).astype(np.float32)
         vh = src.read(2).astype(np.float32)
@@ -64,7 +64,7 @@ def compute_fusion(s2_before: Path, s2_after: Path,
         raise ValueError(
             f"Grid mismatch (optical {om['clear'].shape}, SAR before "
             f"{vv_b.shape}, SAR after {vv_a.shape}); all inputs must "
-            f"share the Sentinel-2 grid for Brick 3.")
+            f"share the Sentinel-2 grid for fusion.")
     valid_sar = np.isfinite(vv_b) & np.isfinite(vv_a)
     sar_gain = valid_sar & (vv_a < SAR_AFTER_DB_MAX) & ((vv_a - vv_b) < SAR_DROP_DB)
 

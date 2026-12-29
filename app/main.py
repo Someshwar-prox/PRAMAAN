@@ -156,7 +156,7 @@ def _brick2_gate(before_path: Path, after_path: Path,
         names = "; ".join(f"{c['name']}: {c['detail']}" for c in failed)
         raise HTTPException(
             status_code=400,
-            detail=f"Brick 2 refused to compute on incompatible inputs. {names}")
+            detail=f"Refused to compute on incompatible inputs. {names}")
 
 
 def _mask_stats(before_path: Path, after_path: Path) -> dict:

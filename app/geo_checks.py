@@ -101,7 +101,7 @@ def pair_checks(before: dict, after: dict) -> list[dict]:
             "crs_match", "Same CRS", "fail",
             f"CRS differ: before={before['crs']}, after={after['crs']}. "
             f"Alignment/reprojection is required before comparison "
-            f"(not done silently in Brick 1)."))
+            f"(not done silently)."))
 
     rx = (before["resolution"], after["resolution"])
     rel = max(abs(rx[0][0] - rx[1][0]) / max(rx[0][0], 1e-12),

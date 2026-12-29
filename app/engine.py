@@ -57,7 +57,7 @@ def build_facts(question: str, s2_before: Path, s2_after: Path,
         names = "; ".join(f"{c['name']}: {c['detail']}" for c in failed)
         raise ValueError(f"Incompatible inputs, refusing to answer: {names}")
     warns = [c["name"] for c in pair["pair_checks"] if c["status"] == "warn"]
-    trace.append("Brick 1 checks: pass" + (f" (warnings: {', '.join(warns)})" if warns else ""))
+    trace.append("Checks: pass" + (f" (warnings: {', '.join(warns)})" if warns else ""))
 
     sar_present = sar_before is not None and sar_after is not None
     plan = route_question(question, {"optical_pair": True, "sar_pair": sar_present})
@@ -79,7 +79,7 @@ def build_facts(question: str, s2_before: Path, s2_after: Path,
         optical = compute_masks(s2_before, s2_after)
         optical.pop("_masks", None)
         trace.append(
-            f"Brick 2 optical: gain {optical['primary']['gain_km2']} km2 at "
+            f"Optical: gain {optical['primary']['gain_km2']} km2 at "
             f"NDWI>={optical['primary_threshold']}, clear {optical['clear_fraction']:.1%}")
         facts["optical"] = {
             "clear_fraction_both_dates": optical["clear_fraction"],
@@ -106,7 +106,7 @@ def build_facts(question: str, s2_before: Path, s2_after: Path,
         fusion.pop("_valid_sar", None)
         v = fusion["sar_validation_on_clear"]
         trace.append(
-            f"Brick 3 SAR candidate: {fusion['areas_km2']['sar_candidate_under_cloud']} km2 "
+            f"SAR candidate: {fusion['areas_km2']['sar_candidate_under_cloud']} km2 "
             f"under cloud (validation on clear px: P={v['precision']} R={v['recall']} F1={v['f1']})")
         facts["sar"] = {
             "available": True,
