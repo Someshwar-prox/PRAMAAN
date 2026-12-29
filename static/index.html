@@ -92,6 +92,14 @@ shown in the manifest — nothing is silently picked.</p>
   <button id="fetchBtn" type="button">Fetch scenes</button>
   <span id="fetchStatus" class="meta"></span>
 </div>
+<div class="row">
+  <label style="flex:1">Or describe a place<br>
+    <input id="planText" size="52" style="width:100%"
+      placeholder="flood near Vijayawada last month · PIN 520001 · 16.5062, 80.6480">
+  </label>
+  <button id="planResolveBtn" type="button" class="secondary">Resolve place</button>
+</div>
+<div id="planCard"></div>
 <div id="fetchResults"></div>
 </section>
 
@@ -541,6 +549,99 @@ fetch('/health').then(r => r.json()).then(d => {
 });
 </script>
 
+<script>
+// PlanDraft card: text -> resolve (place/PIN/coords + dates) -> preflight.
+// The draft edits the one canonical AOI/date state the fetch form uses.
+function boxAroundPoint(lon, lat, boxKm = 12) {
+  const halfLat = (boxKm / 2) / 111.32;
+  const halfLon = (boxKm / 2) / (111.32 * Math.cos(lat * Math.PI / 180));
+  return [lon - halfLon, lat - halfLat, lon + halfLon, lat + halfLat];
+}
+function setFormFromDraft(draft) {
+  const set = (id, v) => { document.getElementById(id).value = v; };
+  set('f_minlon', draft.bbox[0].toFixed(5)); set('f_minlat', draft.bbox[1].toFixed(5));
+  set('f_maxlon', draft.bbox[2].toFixed(5)); set('f_maxlat', draft.bbox[3].toFixed(5));
+  set('f_bstart', draft.before_window[0]); set('f_bend', draft.before_window[1]);
+  set('f_astart', draft.after_window[0]); set('f_aend', draft.after_window[1]);
+  document.getElementById('presetSel').value = 'custom';
+  if (window.__pramaanMap?.setBbox) window.__pramaanMap.setBbox(draft.bbox);
+  else if (window.__pramaanMap?.drawAoi) window.__pramaanMap.drawAoi(true);
+}
+function preflightLines(pf) {
+  if (!pf) return '<p class="meta">Preflight: not run</p>';
+  const opt = pf.optical_ready
+    ? `<span style="color:#8fd6a0">✓ optical</span> ${pf.optical_before.datetime.slice(0, 10)} (${pf.optical_before.cloud_cover_pct.toFixed(0)}%) → ${pf.optical_after.datetime.slice(0, 10)} (${pf.optical_after.cloud_cover_pct.toFixed(0)}%)`
+    : `<span style="color:#ff8a8a">✗ optical</span> ${pf.optical_reason || 'no pair'}`;
+  const sar = pf.sar_ready
+    ? `<span style="color:#8fd6a0">✓ SAR</span> orbit ${pf.sar_relative_orbit} pair ready`
+    : `<span style="color:#ff8a8a">✗ SAR</span> ${pf.sar_reason || 'no pair'}`;
+  return `<p class="meta">Preflight (catalogue only, nothing downloaded):<br>${opt}<br>${sar}` +
+    (pf.ready ? '' : '<br>Adjust the box on the map or widen the windows, then resolve/preflight again.') + '</p>';
+}
+function renderPlanCard(data) {
+  const card = document.getElementById('planCard');
+  const d = data.draft;
+  const chips = (data.candidates && data.candidates.length > 1)
+    ? `<p class="meta">This place name is ambiguous — tap the right one:</p>` +
+      data.candidates.map((c, i) =>
+        `<button type="button" class="secondary plan-chip" data-idx="${i}">${c.label}</button> `).join('')
+    : '';
+  card.innerHTML = `
+    <div class="panel" style="margin:0.6rem 0">
+      <strong>${data.status === 'ready' ? 'Draft plan ready' : 'Place needs your choice'}</strong>
+      <p style="white-space:pre-wrap">${d.place_label}
+Box: ${d.area_km2} km² · ${d.bbox.map(v => v.toFixed(3)).join(', ')}
+Before: ${d.before_window.join(' → ')} · After: ${d.after_window.join(' → ')}
+Source: ${d.source}</p>
+      ${chips}
+      <div class="plan-preflight">${preflightLines(data.preflight)}</div>
+      <button type="button" id="planUseBtn">Use this draft &amp; fetch</button>
+    </div>`;
+  card.querySelectorAll('.plan-chip').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const c = data.candidates[Number(btn.dataset.idx)];
+      const bbox = boxAroundPoint(c.lon, c.lat);
+      const draft = {...d, bbox, place_label: c.label, source: c.source};
+      setFormFromDraft(draft);
+      const resp = await fetch('/api/plan/preflight', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({bbox, before_window: draft.before_window,
+          after_window: draft.after_window, max_cloud_pct: 60})});
+      const pf = await resp.json();
+      card.querySelector('.plan-preflight').innerHTML = preflightLines(pf);
+      card.querySelector('p').textContent =
+        `${draft.place_label}\nBox: ${draft.area_km2} km² · ${bbox.map(v => v.toFixed(3)).join(', ')}\n` +
+        `Before: ${draft.before_window.join(' → ')} · After: ${draft.after_window.join(' → ')}\nSource: ${draft.source}`;
+      document.getElementById('planUseBtn')?.addEventListener('click', () => {
+        setFormFromDraft(draft);
+        document.getElementById('fetchBtn').click();
+      });
+    });
+  });
+  document.getElementById('planUseBtn').addEventListener('click', () => {
+    setFormFromDraft(d);
+    document.getElementById('fetchBtn').click();
+  });
+}
+document.getElementById('planResolveBtn').addEventListener('click', async () => {
+  const card = document.getElementById('planCard');
+  const text = document.getElementById('planText').value.trim();
+  if (!text) { card.innerHTML = '<p class="error">Type a place name, PIN code, or coordinates first.</p>'; return; }
+  card.innerHTML = '<p class="meta">Resolving place and checking the catalogue…</p>';
+  try {
+    const resp = await fetch('/api/plan/resolve', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text})});
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || ('Resolve failed: ' + resp.status));
+    setFormFromDraft(data.draft);
+    renderPlanCard(data);
+  } catch (err) {
+    card.innerHTML = `<p class="error">${err.message}</p>`;
+  }
+});
+</script>
+
 <script type="module">
 import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.mjs';
 
@@ -756,7 +857,12 @@ try {
   for (const id of ['f_bstart', 'f_bend', 'f_astart', 'f_aend', 'f_cloud']) {
     document.getElementById(id).addEventListener('change', schedulePreflight);
   }
-  window.__pramaanMap = {getMap: () => map, drawAoi};
+  window.__pramaanMap = {getMap: () => map, drawAoi,
+    setBbox: (b) => {
+      applyBbox(b, true);
+      map.fitBounds([[b[0], b[1]], [b[2], b[3]]],
+        {padding: 70, duration: reducedMotion ? 0 : 1500});
+    }};
 } catch (err) {
   document.getElementById('mapFallback').hidden = false;
   document.getElementById('serverStatus').textContent = '● map library failed to load — controls still work';
