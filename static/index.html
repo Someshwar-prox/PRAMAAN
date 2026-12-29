@@ -35,6 +35,9 @@
     padding: 0.7rem 0.85rem; font-size: 0.85rem; display: grid; gap: 0.35rem; min-width: 200px; }
   .layer-card[hidden] { display: none; }
   .layer-card label { display: flex; gap: 0.45rem; align-items: center; }
+  .map-globe-btn { position: absolute; left: 0.7rem; top: 0.7rem; z-index: 4;
+    background: rgba(16,18,20,0.94); color: var(--text); border: 1px solid var(--line-strong);
+    border-radius: 4px; padding: 0.35rem 0.7rem; font-size: 0.85rem; min-height: 0; }
   .map-fallback { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     text-align: center; padding: 2rem; color: var(--text-2); }
   .map-fallback[hidden] { display: none; }
@@ -221,6 +224,7 @@ rainfall — it must say what is not measured.</p>
     All measurement controls in the left panel still work.</p>
   </div>
   <div id="aoiPill" class="map-pill" hidden></div>
+  <button type="button" id="globeBtn" class="map-globe-btn" aria-label="Return to globe view">Globe</button>
   <div id="layerCard" class="layer-card" hidden aria-label="Map layers">
     <strong>Layers</strong>
     <label><input type="checkbox" id="layerBefore" checked> Before imagery</label>
@@ -680,6 +684,26 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matc
 const pill = document.getElementById('aoiPill');
 let map = null;
 let aoiReady = false;
+let rotateTimer = null;
+function stopRotation() {
+  if (rotateTimer) { clearInterval(rotateTimer); rotateTimer = null; }
+}
+function startRotation() {
+  if (reducedMotion || rotateTimer || !map) return;
+  rotateTimer = setInterval(() => {
+    if (!map) { stopRotation(); return; }
+    const c = map.getCenter();
+    map.setCenter([c.lng + 0.03, c.lat]);
+  }, 50);
+}
+function enableGlobe() {
+  stopRotation();
+  try { if (map) map.setProjection({type: 'globe'}); } catch (e) { /* flat remains */ }
+}
+function toFlat() {
+  stopRotation();
+  try { if (map) map.setProjection({type: 'mercator'}); } catch (e) { /* already flat */ }
+}
 
 function bboxFromFields() {
   const v = id => parseFloat(document.getElementById(id).value);
@@ -720,6 +744,7 @@ function drawAoi(fly = false) {
   }
   applyBbox(b, false);
   if (fly) {
+    toFlat();
     const opts = {padding: 70, duration: reducedMotion ? 0 : 1500};
     map.fitBounds([[b[0], b[1]], [b[2], b[3]]], opts);
   }
@@ -765,8 +790,8 @@ try {
   map = new maplibregl.Map({
     container: 'map',
     style: 'https://tiles.openfreemap.org/styles/dark',
-    center: [12, 24],
-    zoom: 1.6,
+    center: [18, 28],
+    zoom: 1.9,
     attributionControl: {compact: true},
   });
   map.addControl(new maplibregl.NavigationControl({showCompass: false}), 'bottom-right');
@@ -800,7 +825,9 @@ try {
         paint: {'line-color': '#e69f00', 'line-width': 2}});
     }
     aoiReady = true;
+    enableGlobe();
     drawAoi(false);
+    startRotation();
     if (!window.__aoiDragBound) {
       window.__aoiDragBound = true;
       let dragging = false, startPt = null, startBox = null;
@@ -927,10 +954,24 @@ try {
     });
   }
   bindLayerCard();
+  map.on('dragstart', stopRotation);
+  document.getElementById('globeBtn').addEventListener('click', () => {
+    enableGlobe();
+    for (const [layerId, chkId] of [['layer-before', 'layerBefore'],
+                                    ['layer-after', 'layerAfter'],
+                                    ['layer-evidence', 'layerEvidence']]) {
+      if (map.getLayer(layerId)) map.setLayoutProperty(layerId, 'visibility', 'none');
+      const chk = document.getElementById(chkId);
+      if (chk) chk.checked = false;
+    }
+    map.flyTo({center: [18, 28], zoom: 1.9, duration: reducedMotion ? 0 : 1200});
+    setTimeout(startRotation, reducedMotion ? 0 : 1300);
+  });
 
   window.__pramaanMap = {getMap: () => map, drawAoi, addEvidenceLayers,
     setBbox: (b) => {
       applyBbox(b, true);
+      toFlat();
       map.fitBounds([[b[0], b[1]], [b[2], b[3]]],
         {padding: 70, duration: reducedMotion ? 0 : 1500});
     }};
