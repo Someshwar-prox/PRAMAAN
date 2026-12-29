@@ -560,12 +560,9 @@ function ring(b) {
   return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [b[0], b[1]]];
 }
 
-function drawAoi(fly = false) {
-  if (!map || !aoiReady) return;
-  const b = bboxFromFields();
+function applyBbox(b, updateFields = true) {
   const src = map.getSource('aoi');
   if (!src) return;
-  if (!b) { pill.hidden = true; src.setData({type: 'FeatureCollection', features: []}); return; }
   src.setData({type: 'Feature',
     geometry: {type: 'Polygon', coordinates: [ring(b)]}, properties: {}});
   const meanLat = (b[1] + b[3]) / 2;
@@ -573,10 +570,63 @@ function drawAoi(fly = false) {
   const hKm = (b[3] - b[1]) * 111.32;
   pill.hidden = false;
   pill.textContent = `AOI ${wKm.toFixed(1)} × ${hKm.toFixed(1)} km · ${(wKm * hKm).toFixed(0)} km²`;
+  if (updateFields) {
+    const set = (id, v) => { document.getElementById(id).value = v.toFixed(5); };
+    set('f_minlon', b[0]); set('f_minlat', b[1]);
+    set('f_maxlon', b[2]); set('f_maxlat', b[3]);
+  }
+}
+
+function drawAoi(fly = false) {
+  if (!map || !aoiReady) return;
+  const b = bboxFromFields();
+  if (!b) {
+    pill.hidden = true;
+    const src = map.getSource('aoi');
+    if (src) src.setData({type: 'FeatureCollection', features: []});
+    return;
+  }
+  applyBbox(b, false);
   if (fly) {
     const opts = {padding: 70, duration: reducedMotion ? 0 : 1500};
     map.fitBounds([[b[0], b[1]], [b[2], b[3]]], opts);
   }
+}
+
+let preflightTimer = null;
+async function runPreflight() {
+  const statusEl = document.getElementById('fetchStatus');
+  const b = bboxFromFields();
+  if (!b) { statusEl.textContent = 'Preflight: enter a valid box (min < max).'; return; }
+  const val = id => document.getElementById(id).value;
+  statusEl.textContent = 'Preflight: checking catalogue for these windows…';
+  try {
+    const resp = await fetch('/api/plan/preflight', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({bbox: b,
+        before_window: [val('f_bstart'), val('f_bend')],
+        after_window: [val('f_astart'), val('f_aend')],
+        max_cloud_pct: Number(val('f_cloud') || 60)}),
+    });
+    const d = await resp.json();
+    if (!resp.ok) throw new Error(d.detail || ('HTTP ' + resp.status));
+    if (d.ready) {
+      statusEl.textContent =
+        `Preflight ✓ optical ${d.optical_before.datetime.slice(0, 10)} (${d.optical_before.cloud_cover_pct.toFixed(0)}%) → ` +
+        `${d.optical_after.datetime.slice(0, 10)} (${d.optical_after.cloud_cover_pct.toFixed(0)}%) · SAR orbit ${d.sar_relative_orbit} ready`;
+    } else {
+      const reasons = [];
+      if (!d.optical_ready) reasons.push('optical: ' + (d.optical_reason || 'no pair'));
+      if (!d.sar_ready) reasons.push('SAR: ' + (d.sar_reason || 'no pair'));
+      statusEl.textContent = 'Preflight ✗ ' + reasons.join(' · ').slice(0, 220);
+    }
+  } catch (err) {
+    statusEl.textContent = 'Preflight failed: ' + err.message;
+  }
+}
+function schedulePreflight() {
+  clearTimeout(preflightTimer);
+  preflightTimer = setTimeout(runPreflight, 700);
 }
 
 try {
@@ -619,6 +669,58 @@ try {
     }
     aoiReady = true;
     drawAoi(false);
+    if (!window.__aoiDragBound) {
+      window.__aoiDragBound = true;
+      let dragging = false, startPt = null, startBox = null;
+      const startDrag = (e) => {
+        const b = bboxFromFields();
+        if (!b) return;
+        dragging = true; startPt = e.lngLat; startBox = b;
+        map.dragPan.disable();
+        map.getCanvas().style.cursor = 'grabbing';
+      };
+      const moveDrag = (e) => {
+        if (!dragging || !startBox) return;
+        let dLon = e.lngLat.lng - startPt.lng;
+        let dLat = e.lngLat.lat - startPt.lat;
+        let nb = [startBox[0] + dLon, startBox[1] + dLat,
+                  startBox[2] + dLon, startBox[3] + dLat];
+        if (nb[0] < -180) { const s = -180 - nb[0]; nb = nb.map((v, i) => v + s); }
+        if (nb[2] > 180) { const s = nb[2] - 180; nb = nb.map((v, i) => v - s); }
+        if (nb[1] < -85) { const s = -85 - nb[1]; nb = nb.map((v, i) => v + s); }
+        if (nb[3] > 85) { const s = nb[3] - 85; nb = nb.map((v, i) => v - s); }
+        applyBbox(nb, true);
+      };
+      const endDrag = () => {
+        if (!dragging) return;
+        dragging = false; startBox = null;
+        map.dragPan.enable();
+        map.getCanvas().style.cursor = '';
+        map.off('mousemove', moveDrag);
+        map.off('touchmove', moveDrag);
+        schedulePreflight();
+      };
+      // Official MapLibre draggable-feature pattern: delegated layer
+      // mousedown/touchstart with preventDefault, then move/up handlers.
+      const onDown = (e) => {
+        if (e.points && e.points.length !== 1) return;
+        if (e.preventDefault) e.preventDefault();
+        startDrag(e);
+        map.on('mousemove', moveDrag);
+        map.once('mouseup', endDrag);
+      };
+      const onTouchDown = (e) => {
+        if (e.points && e.points.length !== 1) return;
+        if (e.preventDefault) e.preventDefault();
+        startDrag(e);
+        map.on('touchmove', moveDrag);
+        map.once('touchend', endDrag);
+      };
+      map.on('mousedown', 'aoi-fill', onDown);
+      map.on('touchstart', 'aoi-fill', onTouchDown);
+      map.on('mouseenter', 'aoi-fill', () => { if (!dragging) map.getCanvas().style.cursor = 'grab'; });
+      map.on('mouseleave', 'aoi-fill', () => { if (!dragging) map.getCanvas().style.cursor = ''; });
+    }
   }
   map.on('load', addAoiLayers);
 
@@ -641,13 +743,18 @@ try {
     new maplibregl.Marker({element: el}).setLngLat(p.center).addTo(map);
   }
 
-  document.getElementById('presetSel').addEventListener('change', () => setTimeout(() => drawAoi(true), 0));
+  document.getElementById('presetSel').addEventListener('change', () => {
+    setTimeout(() => { drawAoi(true); schedulePreflight(); }, 0);
+  });
   let debounce = null;
   for (const id of ['f_minlon', 'f_minlat', 'f_maxlon', 'f_maxlat']) {
     document.getElementById(id).addEventListener('input', () => {
       clearTimeout(debounce);
-      debounce = setTimeout(() => drawAoi(false), 250);
+      debounce = setTimeout(() => { drawAoi(false); schedulePreflight(); }, 250);
     });
+  }
+  for (const id of ['f_bstart', 'f_bend', 'f_astart', 'f_aend', 'f_cloud']) {
+    document.getElementById(id).addEventListener('change', schedulePreflight);
   }
   window.__pramaanMap = {getMap: () => map, drawAoi};
 } catch (err) {
