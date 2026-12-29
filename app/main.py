@@ -18,6 +18,7 @@ from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from app.autofetch import fetch_job
+from app.chat import chat_message
 from app.engine import ask as engine_ask
 from app.engine import build_facts
 from app.geo_checks import analyse_pair
@@ -462,6 +463,20 @@ def plan_resolve(payload: dict = Body(...)) -> dict:
     except Exception as exc:
         raise HTTPException(
             status_code=502, detail=f"Place resolution failed: {exc}") from exc
+
+
+@app.post("/api/chat")
+def chat(payload: dict = Body(...)) -> dict:
+    message = str(payload.get("message", "")).strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Field 'message' is required.")
+    try:
+        return chat_message(message, payload.get("current_plan"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502, detail=f"Chat failed: {exc}") from exc
 
 
 @app.post("/api/plan/preflight")
