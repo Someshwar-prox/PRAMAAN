@@ -23,6 +23,8 @@ from app.engine import build_facts
 from app.geo_checks import analyse_pair
 from app.llm_client import provider_config
 from app.masks import compute_masks, render_overlay
+from app.plan import preflight as plan_preflight
+from app.plan import resolve_plan
 from app.preview import render_preview
 from app.sar_fusion import compute_fusion, render_fusion_overlay
 
@@ -446,3 +448,35 @@ def fetch_ask(job_id: str, question: str = DEFAULT_QUESTION) -> dict:
                       job_dir / "sar_before.tif", job_dir / "sar_after.tif")
     result["overlay_url"] = f"/api/fetch/{job_id}/fusion/preview"
     return result
+
+
+@app.post("/api/plan/resolve")
+def plan_resolve(payload: dict = Body(...)) -> dict:
+    text = str(payload.get("text", "")).strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Field 'text' is required.")
+    try:
+        return resolve_plan(text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502, detail=f"Place resolution failed: {exc}") from exc
+
+
+@app.post("/api/plan/preflight")
+def plan_preflight_endpoint(payload: dict = Body(...)) -> dict:
+    try:
+        bbox = [float(x) for x in payload["bbox"]]
+        before = payload.get("before_window") or [payload["before_start"], payload["before_end"]]
+        after = payload.get("after_window") or [payload["after_start"], payload["after_end"]]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Need bbox [minlon,minlat,maxlon,maxlat] and before/after windows.") from exc
+    try:
+        return plan_preflight(bbox, list(before), list(after),
+                              float(payload.get("max_cloud_pct", 60)))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502, detail=f"Catalogue preflight failed: {exc}") from exc
