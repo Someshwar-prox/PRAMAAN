@@ -22,6 +22,13 @@ from app.chat import chat_message
 from app.engine import ask as engine_ask
 from app.engine import build_facts
 from app.geo_checks import analyse_pair
+from app.jobs import (
+    cancel_job,
+    cleanup_old_jobs,
+    get_job,
+    job_event_stream,
+    submit_job,
+)
 from app.llm_client import provider_config
 from app.masks import compute_masks, render_overlay
 from app.plan import preflight as plan_preflight
@@ -449,6 +456,88 @@ def fetch_ask(job_id: str, question: str = DEFAULT_QUESTION) -> dict:
                       job_dir / "sar_before.tif", job_dir / "sar_after.tif")
     result["overlay_url"] = f"/api/fetch/{job_id}/fusion/preview"
     return result
+
+
+# ---- Async Job Endpoints (Task 1) ----
+
+@app.post("/api/jobs/fetch")
+def jobs_fetch(payload: dict = Body(...)) -> dict:
+    """Submit an async fetch+measure+answer job. Returns job_id immediately."""
+    # Validate required fields
+    required = ["bbox", "before_start", "before_end", "after_start", "after_end"]
+    for field in required:
+        if field not in payload:
+            raise HTTPException(status_code=400, detail=f"Missing required field: {field}")
+    try:
+        job_id = submit_job(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (KeyError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid job payload: {exc}") from exc
+    return {"job_id": job_id, "status": "pending"}
+
+
+@app.get("/api/jobs/{job_id}")
+def jobs_status(job_id: str) -> dict:
+    """Poll job status/result (fallback for non-SSE clients)."""
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise HTTPException(status_code=404, detail="Job not found.")
+    job_state = get_job(job_id)
+    if not job_state:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    resp = {"job_id": job_id, "status": job_state.status}
+    if job_state.result is not None:
+        resp["result"] = job_state.result
+    if job_state.error is not None:
+        resp["error"] = job_state.error
+    if job_state.started_at:
+        resp["started_at"] = job_state.started_at
+    if job_state.completed_at:
+        resp["completed_at"] = job_state.completed_at
+        if job_state.started_at:
+            resp["duration_s"] = round(job_state.completed_at - job_state.started_at, 2)
+    return resp
+
+
+@app.get("/api/jobs/{job_id}/stream")
+async def jobs_stream(job_id: str):
+    """Server-Sent Events stream for live pipeline progress."""
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise HTTPException(status_code=404, detail="Job not found.")
+    job_state = get_job(job_id)
+    if not job_state:
+        raise HTTPException(status_code=404, detail="Job not found.")
+
+    from fastapi.responses import StreamingResponse
+
+    async def event_generator():
+        async for event in job_event_stream(job_id):
+            yield event
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",  # disable nginx buffering
+        },
+    )
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def jobs_cancel(job_id: str) -> dict:
+    """Request job cancellation (best-effort)."""
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise HTTPException(status_code=404, detail="Job not found.")
+    ok = cancel_job(job_id)
+    if not ok:
+        job_state = get_job(job_id)
+        if not job_state:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        if job_state.status in ("done", "error", "cancelled"):
+            raise HTTPException(status_code=400, detail=f"Job already {job_state.status}")
+    return {"job_id": job_id, "cancelled": ok, "status": get_job(job_id).status}
 
 
 @app.post("/api/plan/resolve")

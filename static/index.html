@@ -76,6 +76,46 @@
     text-align: center; padding: 2rem; color: var(--text-2); }
   .map-fallback[hidden] { display: none; }
   input[type="range"] { accent-color: var(--accent); }
+
+  /* Pipeline pills (top-center) */
+  .pipeline-bar { position: absolute; left: 50%; top: 0.7rem; transform: translateX(-50%);
+    display: flex; gap: 0.25rem; align-items: center; z-index: 10;
+    background: rgba(16,18,20,0.94); border: 1px solid var(--line-strong);
+    border-radius: 6px; padding: 0.35rem 0.5rem; font-size: 0.78rem; min-width: 0; }
+  .pipeline-bar[hidden] { display: none; }
+  .pipe-node { display: flex; flex-direction: column; align-items: center; gap: 0.15rem;
+    padding: 0.2rem 0.35rem; border-radius: 4px; cursor: pointer;
+    transition: background 0.15s, transform 0.1s; position: relative; }
+  .pipe-node:hover { background: rgba(230,159,0,0.12); }
+  .pipe-node[disabled] { opacity: 0.45; cursor: not-allowed; }
+  .pipe-node .dot { width: 10px; height: 10px; border-radius: 50%;
+    background: var(--line-strong); border: 2px solid var(--ink-0);
+    transition: background 0.2s, box-shadow 0.2s, transform 0.2s; }
+  .pipe-node .label { white-space: nowrap; color: var(--text-2); font-size: 0.7rem; }
+  .pipe-node .time { font-family: ui-monospace, monospace; font-size: 0.65rem; color: var(--text-3); display: none; }
+  .pipe-node.active .dot { background: var(--accent); box-shadow: 0 0 0 2px var(--accent);
+    animation: pulse 1.2s ease-in-out infinite; }
+  .pipe-node.done .dot { background: #3ec470; box-shadow: 0 0 0 2px #3ec470; }
+  .pipe-node.error .dot { background: #ff5c5c; box-shadow: 0 0 0 2px #ff5c5c; }
+  .pipe-node.done .label, .pipe-node.done .time { color: var(--text); }
+  .pipe-node.error .label { color: #ff9d8a; }
+  @keyframes pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.15); opacity: 0.7; } }
+  .pipe-connector { width: 24px; height: 2px; background: var(--line-strong); margin: 4px 0; flex-shrink: 0; }
+  .pipe-connector.active { background: var(--accent); }
+  .pipe-connector.done { background: #3ec470; }
+
+  /* Inspector popover */
+  .inspector-popover { position: absolute; z-index: 20; background: var(--ink-1);
+    border: 1px solid var(--line); border-radius: 6px; padding: 0.7rem 0.85rem;
+    min-width: 220px; max-width: 320px; font-size: 0.8rem; box-shadow: 0 4px 16px rgba(0,0,0,0.4); }
+  .inspector-popover[hidden] { display: none; }
+  .inspector-popover .title { font-weight: 600; color: var(--accent); margin-bottom: 0.4rem; }
+  .inspector-popover .row { display: grid; grid-template-columns: auto 1fr; gap: 0.2rem 0.5rem; margin: 0.2rem 0; }
+  .inspector-popover .key { color: var(--text-3); }
+  .inspector-popover .val { color: var(--text); font-family: ui-monospace, monospace; }
+  .inspector-popover .close { position: absolute; top: 0.35rem; right: 0.5rem;
+    background: none; border: 0; color: var(--text-3); cursor: pointer; font-size: 1.1rem; line-height: 1; }
+
   @media (prefers-reduced-motion: reduce) {
     * { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
   }
@@ -119,6 +159,8 @@
     <p>Map library could not load (network needed for map tiles/CDN).<br>
     Chat and measurements still work.</p>
   </div>
+  <div id="pipelineBar" class="pipeline-bar" hidden aria-label="Pipeline progress" role="region" aria-live="polite"></div>
+  <div id="inspectorPopover" class="inspector-popover" hidden aria-label="Stage details"></div>
   <div id="aoiPill" class="map-pill" hidden></div>
   <button type="button" id="globeBtn" class="map-globe-btn" aria-label="Return to globe view">Globe</button>
   <div id="layerCard" class="layer-card" hidden aria-label="Map layers">
@@ -140,6 +182,195 @@ let lastQuestion = '';
 const chatThread = document.getElementById('chatThread');
 const chatInput = document.getElementById('chatInput');
 const chatSendBtn = document.getElementById('chatSend');
+
+// ---- Pipeline Pills (SSE-driven) ----
+const PIPELINE_NODES = [
+  {id: 'fetch', label: 'Fetch'},
+  {id: 'align_sar', label: 'Align SAR'},
+  {id: 'checks', label: 'Checks'},
+  {id: 'measure', label: 'Measure'},
+  {id: 'verify', label: 'Verify'},
+  {id: 'answer', label: 'Answer'},
+];
+let pipelineJobId = null;
+let pipelineEventSource = null;
+let pipelineStageData = {}; // node_id -> {metrics, detail}
+
+function renderPipelineBar(jobId) {
+  const bar = document.getElementById('pipelineBar');
+  if (!bar) return;
+  pipelineJobId = jobId;
+  pipelineStageData = {};
+  bar.innerHTML = '';
+  bar.hidden = false;
+  PIPELINE_NODES.forEach((node, idx) => {
+    const el = document.createElement('div');
+    el.className = 'pipe-node';
+    el.dataset.node = node.id;
+    el.innerHTML = `<div class="dot" aria-hidden="true"></div>
+      <span class="label">${escHtml(node.label)}</span>
+      <span class="time"></span>`;
+    if (idx < PIPELINE_NODES.length - 1) {
+      const conn = document.createElement('div');
+      conn.className = 'pipe-connector';
+      conn.dataset.for = node.id;
+      bar.appendChild(conn);
+    }
+    bar.appendChild(el);
+    el.addEventListener('click', () => openInspector(node.id));
+  });
+}
+
+function updatePipelineNode(nodeId, status, detail, metrics) {
+  const nodeEl = document.querySelector(`.pipe-node[data-node="${nodeId}"]`);
+  if (!nodeEl) return;
+  const dot = nodeEl.querySelector('.dot');
+  const label = nodeEl.querySelector('.label');
+  const timeEl = nodeEl.querySelector('.time');
+  const connEl = document.querySelector(`.pipe-connector[data-for="${nodeId}"]`);
+
+  nodeEl.classList.remove('active', 'done', 'error');
+  if (connEl) connEl.classList.remove('active', 'done');
+
+  if (status === 'active') {
+    nodeEl.classList.add('active');
+    dot.setAttribute('aria-label', `${nodeId}: running`);
+    if (connEl) connEl.classList.add('active');
+  } else if (status === 'done') {
+    nodeEl.classList.add('done');
+    dot.setAttribute('aria-label', `${nodeId}: completed`);
+    if (connEl) connEl.classList.add('done');
+    if (metrics && metrics.duration_s) {
+      timeEl.textContent = `${metrics.duration_s}s`;
+      timeEl.style.display = 'inline';
+    }
+  } else if (status === 'error') {
+    nodeEl.classList.add('error');
+    dot.setAttribute('aria-label', `${nodeId}: failed`);
+  }
+  pipelineStageData[nodeId] = {status, detail, metrics};
+}
+
+function openInspector(nodeId) {
+  const data = pipelineStageData[nodeId];
+  if (!data || data.status !== 'done') return;
+  const popover = document.getElementById('inspectorPopover');
+  const nodeDef = PIPELINE_NODES.find(n => n.id === nodeId);
+  let html = `<button class="close" aria-label="Close inspector">&times;</button>
+    <div class="title">${escHtml(nodeDef?.label || nodeId)} — completed</div>`;
+  if (data.detail) html += `<div class="row"><span class="key">Detail:</span><span class="val">${escHtml(data.detail)}</span></div>`;
+  if (data.metrics) {
+    for (const [k, v] of Object.entries(data.metrics)) {
+      if (k === 'manifest') continue; // too large
+      html += `<div class="row"><span class="key">${escHtml(k)}:</span><span class="val">${escHtml(String(v))}</span></div>`;
+    }
+    if (data.metrics.manifest) {
+      const m = data.metrics.manifest;
+      html += `<div class="row"><span class="key">Optical:</span><span class="val">${escHtml(m.optical_before?.datetime?.slice(0,10) || '?')} → ${escHtml(m.optical_after?.datetime?.slice(0,10) || '?')}</span></div>`;
+      html += `<div class="row"><span class="key">SAR orbit:</span><span class="val">${escHtml(String(m.sar_relative_orbit || '?'))}</span></div>`;
+    }
+  }
+  popover.innerHTML = html;
+  popover.hidden = false;
+  // Position near the node
+  const nodeEl = document.querySelector(`.pipe-node[data-node="${nodeId}"]`);
+  if (nodeEl) {
+    const rect = nodeEl.getBoundingClientRect();
+    const barRect = document.getElementById('pipelineBar').getBoundingClientRect();
+    popover.style.left = `${rect.left - barRect.left + rect.width/2 - popover.offsetWidth/2}px`;
+    popover.style.top = `${rect.bottom - barRect.top + 6}px`;
+  }
+  popover.querySelector('.close').onclick = () => popover.hidden = true;
+  // Close on click outside
+  setTimeout(() => {
+    document.addEventListener('click', function closePop(e) {
+      if (!popover.contains(e.target) && !nodeEl.contains(e.target)) {
+        popover.hidden = true;
+        document.removeEventListener('click', closePop);
+      }
+    });
+  }, 0);
+}
+
+function connectPipelineSSE(jobId) {
+  if (pipelineEventSource) {
+    pipelineEventSource.close();
+  }
+  const url = `/api/jobs/${jobId}/stream`;
+  pipelineEventSource = new EventSource(url);
+  pipelineEventSource.onmessage = (e) => {
+    // SSE messages without event type come here; ignore
+  };
+  pipelineEventSource.addEventListener('stage', (e) => {
+    const payload = JSON.parse(e.data);
+    updatePipelineNode(payload.node, payload.status, payload.detail, payload.metrics);
+  });
+  pipelineEventSource.addEventListener('complete', (e) => {
+    const payload = JSON.parse(e.data);
+    console.log('Job complete', payload);
+    pipelineEventSource.close();
+    // Auto-fetch layers and show final answer
+    if (payload.result) {
+      handleJobResult(payload.result);
+    }
+  });
+  pipelineEventSource.addEventListener('error', (e) => {
+    const payload = JSON.parse(e.data);
+    console.error('Job error', payload);
+    appendMsg('assistant', 'Job failed: ' + escHtml(payload.error));
+    pipelineEventSource.close();
+  });
+  pipelineEventSource.addEventListener('end', () => {
+    pipelineEventSource.close();
+  });
+  pipelineEventSource.onerror = () => {
+    // Connection error (not SSE error event) - browser will auto-reconnect
+  };
+}
+
+function handleJobResult(result) {
+  // Show layers on map
+  if (window.__pramaanMap?.addEvidenceLayers && result.facts?.footprint_lonlat) {
+    // We need the job_id to construct layer URLs
+    const jobId = pipelineJobId;
+    if (jobId) {
+      window.__pramaanMap.addEvidenceLayers({
+        beforeUrl: `/api/fetch/${jobId}/preview/before`,
+        afterUrl: `/api/fetch/${jobId}/preview/after`,
+        evidenceUrl: `/api/fetch/${jobId}/fusion/preview`,
+        bounds: result.facts.footprint_lonlat
+      });
+    }
+  }
+  // Render answer in chat
+  const verifier = result.verifier || {};
+  const meta = `Intent: ${result.facts?.intent || '?'} · Verifier: ${verifier.passed ? 'passed' : 'fallback'} (${verifier.checked || 0} numbers) · Source: ${result.answer_source || 'model'}`;
+  appendMsg('assistant', escHtml(result.answer || '') + `<p class="meta">${meta}</p>`);
+}
+
+async function runAsyncFetch(draft) {
+  appendMsg('assistant', 'Starting async fetch & measure job…');
+  const thinking = thinkingBubble();
+  try {
+    const resp = await fetch('/api/jobs/fetch', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        bbox: draft.bbox,
+        before_start: draft.before_window[0], before_end: draft.before_window[1],
+        after_start: draft.after_window[0], after_end: draft.after_window[1],
+        max_cloud_pct: 60,
+        question: lastQuestion || 'Where did the floodwater spread?'
+      })});
+    const data = await resp.json();
+    thinking.remove();
+    if (!resp.ok) throw new Error(data.detail || ('Job submit failed: ' + resp.status));
+    renderPipelineBar(data.job_id);
+    connectPipelineSSE(data.job_id);
+  } catch (err) {
+    thinking.remove();
+    appendMsg('assistant', 'Job submission failed: ' + escHtml(err.message));
+  }
+}
 
 function escHtml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -276,7 +507,7 @@ Before ${d.before_window.join(' → ')} · After ${d.after_window.join(' → ')}
   el.querySelectorAll('.suggest-chip').forEach(btn => {
     btn.addEventListener('click', () => sendChat(`use the ${words[Number(btn.dataset.idx)] || 'first'} candidate`));
   });
-  el.querySelector('.chat-fetch-btn').addEventListener('click', () => runFetch(d));
+  el.querySelector('.chat-fetch-btn').addEventListener('click', () => runAsyncFetch(d));
   chatThread.scrollTop = chatThread.scrollHeight;
 }
 async function sendChat(overrideText) {
