@@ -103,6 +103,8 @@
   .pipe-connector { width: 24px; height: 2px; background: var(--line-strong); margin: 4px 0; flex-shrink: 0; }
   .pipe-connector.active { background: var(--accent); }
   .pipe-connector.done { background: #3ec470; }
+  .pipe-cancel { min-height: 0; padding: 0.25rem 0.55rem; font-size: 0.75rem; margin-left: 0.3rem;
+    background: transparent; color: #ff9d8a; border-color: var(--line-strong); }
 
   /* Task 2: swipe slider, legend, autocomplete, proof chips, mobile drawer */
   #mapAfter { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
@@ -511,6 +513,22 @@ function renderPipelineBar(jobId) {
     bar.appendChild(el);
     el.addEventListener('click', () => openInspector(node.id));
   });
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'secondary pipe-cancel';
+  cancelBtn.textContent = 'Cancel';
+  cancelBtn.setAttribute('aria-label', 'Cancel running job');
+  cancelBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    try {
+      const r = await fetch(`/api/jobs/${jobId}/cancel`, {method: 'POST'});
+      cancelBtn.textContent = r.ok ? 'Cancelling…' : 'Done';
+      cancelBtn.disabled = true;
+    } catch (err) {
+      cancelBtn.textContent = 'Cancel failed';
+    }
+  });
+  bar.appendChild(cancelBtn);
 }
 
 function updatePipelineNode(nodeId, status, detail, metrics) {

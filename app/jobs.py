@@ -101,11 +101,6 @@ def _run_pipeline(job_id: str, payload: dict, emit: Callable) -> dict:
             f"AOI area {aoi_area:.1f} km2 exceeds cap of {MAX_AOI_AREA_KM2} km2. Shrink the box."
         )
 
-    if not provider_available():
-        # Mirror /api/fetch semantics: pipeline needs an AI provider for answer node.
-        # (Checked late would waste a fetch; surface early as a clear job error.)
-        pass  # engine_ask raises a clear RuntimeError if unconfigured
-
     job_state.started_at = time.time()
     job_dir = FETCH_ROOT / job_id
 
@@ -184,12 +179,6 @@ def _run_pipeline(job_id: str, payload: dict, emit: Callable) -> dict:
 
     job_state.completed_at = time.time()
     return result
-
-
-def provider_available() -> bool:
-    from app.llm_client import provider_configs
-
-    return bool(provider_configs())
 
 
 def submit_job(payload: dict) -> str:

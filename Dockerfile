@@ -9,7 +9,11 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /srv/pramaan
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# rasterio's manylinux wheel bundles GDAL but still needs expat at import.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libexpat1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 COPY static ./static

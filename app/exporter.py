@@ -99,23 +99,35 @@ def build_json_bundle(meta: dict, facts: dict, trace: list, answer: str | None,
     }
 
 
+def _compress(data: bytes, max_side: int = 1000) -> bytes:
+    """Downscale+JPEG an export image (audit fix: 1400px PNGs made 10-18MB bundles)."""
+    from PIL import Image
+
+    img = Image.open(io.BytesIO(data)).convert("RGB")
+    img.thumbnail((max_side, max_side))
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=80)
+    return out.getvalue()
+
+
 def _png_images(paths: dict) -> dict[str, bytes]:
     from app.preview import render_preview_geo
 
     imgs = {}
     try:
-        imgs["before.png"] = render_preview_geo(Path(paths["optical_before"]))
-        imgs["after.png"] = render_preview_geo(Path(paths["optical_after"]))
+        imgs["before.jpg"] = _compress(render_preview_geo(Path(paths["optical_before"])))
+        imgs["after.jpg"] = _compress(render_preview_geo(Path(paths["optical_after"])))
     except Exception:
         pass
     try:
         if paths.get("sar_before") and paths.get("sar_after"):
-            imgs["evidence.png"] = render_fusion_overlay(
+            raw = render_fusion_overlay(
                 Path(paths["optical_before"]), Path(paths["optical_after"]),
                 Path(paths["sar_before"]), Path(paths["sar_after"]))
         else:
-            imgs["evidence.png"] = render_overlay(Path(paths["optical_before"]),
-                                                  Path(paths["optical_after"]))
+            raw = render_overlay(Path(paths["optical_before"]),
+                                 Path(paths["optical_after"]))
+        imgs["evidence.jpg"] = _compress(raw)
     except Exception:
         pass
     return imgs

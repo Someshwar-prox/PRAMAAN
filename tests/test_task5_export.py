@@ -51,7 +51,7 @@ def test_sample_export_zip(client):
     z = zipfile.ZipFile(io.BytesIO(r.content))
     names = z.namelist()
     assert "report.pdf" in names and "extent.geojson" in names and "audit.json" in names
-    assert "evidence.png" in names
+    assert "evidence.jpg" in names
     audit = json.loads(z.read("audit.json"))
     assert audit["facts"]["sar"]["areas_km2"]["sar_candidate_under_cloud"] == pytest.approx(14.537, abs=0.05)
 
