@@ -1,0 +1,126 @@
+"""Terrain sanity: Copernicus DEM slope filter (transparent, never silent).
+
+Fetches/clips `cop-dem-glo-30` from Planetary Computer for the AOI
+(cached per AOI+grid), warps elevation onto the optical grid, computes
+slope in degrees, and reports slope-filtered flood counts ALONGSIDE the
+raw metrics. The Valencia baseline numbers are unchanged; filtered
+figures are extra facts the verifier can check. Any failure degrades to
+`status: "unavailable"` -- a job never fails because DEM is down.
+Disable with PRAMAAN_DEM=off.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+import rasterio
+from rasterio.enums import Resampling
+from rasterio.warp import reproject
+
+from app.autofetch import _signed, _stac_search
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DEM_CACHE = BASE_DIR / "cache" / "dem"
+DEFAULT_SLOPE_THRESHOLD_DEG = 15.0
+
+
+def dem_enabled() -> bool:
+    return os.environ.get("PRAMAAN_DEM", "on").strip().lower() not in ("off", "0", "false")
+
+
+def slope_degrees(elevation: np.ndarray, res_x_m: float, res_y_m: float) -> np.ndarray:
+    """Slope in degrees from an elevation array on a metre grid."""
+    elev = elevation.astype(np.float64)
+    gz, gx = np.gradient(elev, res_y_m, res_x_m)
+    return np.degrees(np.arctan(np.hypot(gx, gz)))
+
+
+def _cache_key(bbox, transform, crs, shape) -> str:
+    raw = json.dumps([bbox, list(transform)[:6], str(crs), list(shape)], sort_keys=True)
+    return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+
+def fetch_dem_elevation(bbox_lonlat: list[float], optical_path: Path) -> np.ndarray:
+    """Elevation array warped onto the optical grid (STAC cop-dem-glo-30)."""
+    with rasterio.open(optical_path) as opt:
+        dst_transform, dst_crs = opt.transform, opt.crs
+        shape = (opt.height, opt.width)
+        res_x, res_y = abs(opt.res[0]), abs(opt.res[1])
+
+    key = _cache_key([round(v, 6) for v in bbox_lonlat], dst_transform, dst_crs, shape)
+    DEM_CACHE.mkdir(parents=True, exist_ok=True)
+    cache_file = DEM_CACHE / f"{key}.npy"
+    if cache_file.exists():
+        return np.load(cache_file)
+
+    center_lon = (bbox_lonlat[0] + bbox_lonlat[2]) / 2
+    center_lat = (bbox_lonlat[1] + bbox_lonlat[3]) / 2
+    items = _stac_search("cop-dem-glo-30", bbox_lonlat, "1980-01-01T00:00:00Z/2100-01-01T00:00:00Z", limit=100)
+    if not items:
+        raise ValueError("No Copernicus DEM items for this AOI.")
+    covering = [i for i in items
+                if i["bbox"][0] <= center_lon <= i["bbox"][2] and i["bbox"][1] <= center_lat <= i["bbox"][3]]
+    item = covering[0] if covering else items[0]
+    asset = item["assets"].get("data") or next(iter(item["assets"].values()))
+    href = _signed(asset["href"])
+
+    elevation = np.zeros(shape, dtype=np.float32)
+    with rasterio.open(href) as src:
+        reproject(source=rasterio.band(src, 1), destination=elevation,
+                  dst_transform=dst_transform, dst_crs=dst_crs, dst_nodata=0,
+                  resampling=Resampling.bilinear)
+    np.save(cache_file, elevation)
+    return elevation
+
+
+def slope_filtered_metrics(optical_path: Path, bbox_lonlat: list[float],
+                           masks_km2: dict[str, float], pixel_area_m2: float,
+                           threshold_deg: float = DEFAULT_SLOPE_THRESHOLD_DEG,
+                           elevation: np.ndarray | None = None) -> dict:
+    """Slope-filtered counts for named masks (arrays), alongside raw km2.
+
+    masks_km2 maps name -> (mask_array, raw_km2).
+    """
+    if elevation is None:
+        elevation = fetch_dem_elevation(bbox_lonlat, optical_path)
+    with rasterio.open(optical_path) as opt:
+        res_x, res_y = abs(opt.res[0]), abs(opt.res[1])
+        # Optical grids from Sentinel-2 are in UTM metres; if a degree
+        # grid ever appears, convert roughly (111320 m per degree lat).
+        if "4326" in str(opt.crs):
+            res_x *= 111320.0 * float(np.cos(np.radians(bbox_lonlat[1])))
+            res_y *= 111320.0
+    valid = elevation > 0
+    slope = slope_degrees(np.where(valid, elevation, 0.0), res_x, res_y)
+    high_slope = valid & (slope > threshold_deg)
+
+    def km2(mask):
+        return round(float(mask.sum()) * pixel_area_m2 / 1e6, 3)
+
+    filtered = {}
+    for name, (mask, raw_km2) in masks_km2.items():
+        kept = mask & ~high_slope
+        filtered[name] = {
+            "raw_km2": raw_km2,
+            "slope_filtered_km2": km2(kept),
+            "excluded_high_slope_km2": round(raw_km2 - km2(kept), 3),
+        }
+    total = float(valid.size)
+    return {
+        "status": "ok",
+        "source": "Copernicus DEM GLO-30 via Planetary Computer (cop-dem-glo-30)",
+        "slope_threshold_deg": threshold_deg,
+        "high_slope_fraction_of_aoi": round(float(high_slope.sum()) / total, 4) if total else 0.0,
+        "high_slope_km2_in_aoi": km2(high_slope),
+        "filtered": filtered,
+        "note": "Slope filter is a sanity overlay reported alongside raw "
+                "metrics; high-slope pixels are steep terrain where SAR/"
+                "optical flood signals are less reliable. Raw baseline "
+                "numbers are unchanged.",
+    }

@@ -45,7 +45,10 @@ def route_question(question: str, availability: dict) -> dict:
                             "reason": "no SAR pair provided; cloudy areas remain unmeasured"})
 
     if community_terms:
-        missing.append("vector data (village/road locations) to name cut-off settlements or roads")
+        if availability.get("vector"):
+            tools_run.append("vector_intersect")
+        else:
+            missing.append("vector data (village/road locations) to name cut-off settlements or roads")
 
     if quake_terms:
         intent = "earthquake_unsupported"

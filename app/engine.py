@@ -43,6 +43,11 @@ Report them as candidates with their uncertainty, never merged \
 into a single total flood number.
 - NDVI shows vegetation condition change only; it does not by \
 itself explain causes (rainfall, soil, irrigation).
+- Village/road/facility names may be mentioned ONLY if they appear \
+in facts.vector (measured OSM intersection). If facts.vector.status \
+is "unavailable" or "not_requested", say those impacts are not \
+measured in this run. Terrain slope-filtered figures in \
+facts.terrain are alongside the raw metrics, never instead of them.
 - If the FACTS do not contain something the user asks for, say \
 clearly that it is not measured in the provided facts.
 - Structure: (1) short answer, (2) bullet list of evidence with \
@@ -80,9 +85,13 @@ def build_facts(question: str, s2_before: Path, s2_after: Path,
         "pair_compatible": True,
     }
 
+    _opt_masks = None
+    _sar_classes = None
+    _pixel_area_m2 = None
     if "ndwi_water" in plan["tools_run"] or "ndvi_from_optical" in plan["tools_run"]:
         optical = compute_masks(s2_before, s2_after)
-        optical.pop("_masks", None)
+        _opt_masks = optical.pop("_masks", None)
+        _pixel_area_m2 = optical.get("pixel_area_m2")
         trace.append(
             f"Optical: gain {optical['primary']['gain_km2']} km2 at "
             f"NDWI>={optical['primary_threshold']}, clear {optical['clear_fraction']:.1%}")
@@ -107,7 +116,7 @@ def build_facts(question: str, s2_before: Path, s2_after: Path,
 
     if "sar_candidate" in plan["tools_run"] and sar_present:
         fusion = compute_fusion(s2_before, s2_after, sar_before, sar_after)
-        fusion.pop("_classes", None)
+        _sar_classes = fusion.pop("_classes", None)
         fusion.pop("_valid_sar", None)
         v = fusion["sar_validation_on_clear"]
         trace.append(
@@ -121,6 +130,68 @@ def build_facts(question: str, s2_before: Path, s2_after: Path,
         }
     else:
         facts["sar"] = {"available": False}
+
+    # ---- Task 4 enrichment: DEM slope sanity + OSM vector intersection ----
+    _vector_ok = False
+    if _opt_masks is not None and _pixel_area_m2:
+        import rasterio as _rasterio
+
+        with _rasterio.open(s2_before) as _src:
+            _transform, _crs = _src.transform, _src.crs
+        bbox_ll = facts.get("footprint_lonlat")
+
+        # Terrain (alongside raw metrics; baseline numbers unchanged)
+        from app.terrain import dem_enabled, slope_filtered_metrics
+
+        if dem_enabled() and bbox_ll:
+            named: dict = {}
+            if facts.get("optical"):
+                named["optical_gain"] = (_opt_masks["gain"],
+                                         facts["optical"]["primary_gain_km2"])
+            if _sar_classes is not None and facts.get("sar", {}).get("available"):
+                named["sar_candidate_under_cloud"] = (
+                    _sar_classes["sar_candidate_under_cloud"],
+                    facts["sar"]["areas_km2"]["sar_candidate_under_cloud"])
+            try:
+                facts["terrain"] = slope_filtered_metrics(
+                    s2_before, bbox_ll, named, _pixel_area_m2)
+                trace.append(
+                    f"Terrain: slope filter (>{facts['terrain']['slope_threshold_deg']} deg) "
+                    f"high-slope fraction {facts['terrain']['high_slope_fraction_of_aoi']:.1%}")
+            except Exception as exc:  # noqa: BLE001 - degrade, never fail the job
+                facts["terrain"] = {"status": "unavailable",
+                                    "reason": f"DEM unavailable ({type(exc).__name__}); "
+                                              "slope-filtered figures not measured in this run."}
+                trace.append(f"Terrain: unavailable ({type(exc).__name__})")
+        else:
+            facts["terrain"] = {"status": "unavailable", "reason": "disabled (PRAMAAN_DEM=off)"}
+
+        # Vector intersection (only when the question asks about settlements/roads)
+        import re as _re
+
+        if _re.search(r"village|road|settlement|cut off", question.lower()):
+            from app.vector_intersect import vector_intersection
+
+            combined = _opt_masks["gain"].copy()
+            if _sar_classes is not None:
+                combined |= _sar_classes["sar_candidate_under_cloud"]
+            vec = vector_intersection(combined, _transform, _crs, bbox_ll)
+            facts["vector"] = vec
+            if vec.get("status") == "ok":
+                _vector_ok = True
+                if "vector_intersect" not in facts["tools_run"]:
+                    facts["tools_run"] = [*facts["tools_run"], "vector_intersect"]
+                facts["missing_capabilities"] = [
+                    m for m in facts["missing_capabilities"]
+                    if "vector data" not in m]
+                trace.append(
+                    f"Vector: {vec['affected_places']['count']} affected places, "
+                    f"{vec['affected_roads']['count']} roads "
+                    f"({vec['affected_roads']['road_km']} km) from OSM intersection")
+            else:
+                trace.append(f"Vector: unavailable - {vec.get('reason')}")
+        else:
+            facts["vector"] = {"status": "not_requested"}
 
     if intake_meta:
         facts["intake"] = intake_meta
@@ -136,10 +207,13 @@ def build_facts(question: str, s2_before: Path, s2_after: Path,
                 f"sar_reprojected={bool(intake_meta.get('sar_reprojected'))}")
 
     facts["not_in_facts"] = [
-        "village or road names / which settlements are cut off",
         "rainfall amounts or causes of the flood",
         "anything outside the uploaded image footprint",
-    ] + plan["missing_capabilities"]
+    ] + facts["missing_capabilities"]
+    if not _vector_ok:
+        facts["not_in_facts"].insert(
+            0, "village or road names / which settlements are cut off "
+               "(no measured OSM intersection in facts.vector)")
     if intake_meta and intake_meta.get("missing_scl"):
         facts["not_in_facts"].append(
             "cloud-masked (SCL) optical accuracy: input had no SCL band, "
@@ -166,7 +240,16 @@ def _template_fallback(facts: dict) -> str:
         lines.append("- Not measured: " + "; ".join(facts["missing_capabilities"]) + ".")
     if facts.get("intake", {}).get("missing_scl"):
         lines.append("- Cloud masking downgraded: input had no SCL band, so optical areas are unmasked estimates.")
-    lines.append("- Village/road names, rainfall and causes are not in the measured facts.")
+    vec = facts.get("vector") or {}
+    if vec.get("status") == "ok":
+        names = ", ".join(p.get("name", "") for p in vec["affected_places"]["places"][:5] if p.get("name"))
+        lines.append(
+            f"- OSM intersection (measured): {vec['affected_places']['count']} affected "
+            f"places ({names}), {vec['affected_roads']['count']} roads "
+            f"({vec['affected_roads']['road_km']} km).")
+    else:
+        lines.append("- Village/road impacts are not measured in this run (no OSM intersection in facts).")
+    lines.append("- Rainfall and causes are not in the measured facts.")
     return "\n".join(lines)
 
 
@@ -184,8 +267,19 @@ def ask(question: str, facts: dict, trace: list[str],
         overlay_png = render_fusion_overlay(s2_before, s2_after, sar_before, sar_after)
     else:
         overlay_png = render_overlay(s2_before, s2_after)
+    # Model-facing facts: strip bulky GeoJSON geometry (kept in the
+    # returned facts for UI/export; geometry in the prompt bloats the
+    # context and can exhaust a reasoning model's output budget).
+    import copy as _copy
+
+    llm_facts = _copy.deepcopy(facts)
+    _vec = llm_facts.get("vector") or {}
+    _vec.pop("roads_geojson", None)
+    _vec.pop("places_geojson", None)
+    if isinstance(_vec.get("affected_roads"), dict):
+        _vec["affected_roads"]["roads"] = _vec["affected_roads"].get("roads", [])[:20]
     user_text = (
-        f"Question: {question}\n\nFACTS JSON:\n{json.dumps(facts, indent=2)}")
+        f"Question: {question}\n\nFACTS JSON:\n{json.dumps(llm_facts, indent=2)}")
     content: list[dict] = [{"type": "text", "text": user_text}]
     if overlay_png:
         img = Image.open(io.BytesIO(overlay_png)).convert("RGB")
@@ -223,6 +317,11 @@ def ask(question: str, facts: dict, trace: list[str],
     for cfg in configs:
         try:
             answer, usage, elapsed = _attempt(cfg)
+            if not (answer or "").strip():
+                trace.append(f"AI provider {cfg['provider']} returned an empty answer; "
+                             f"{'trying next provider' if cfg is not configs[-1] else 'no providers left'}")
+                answer = None
+                continue
             config = cfg
             break
         except RuntimeError as exc:
@@ -230,7 +329,7 @@ def ask(question: str, facts: dict, trace: list[str],
             trace.append(f"AI provider {cfg['provider']} failed, "
                          f"{'trying next provider' if cfg is not configs[-1] else 'no providers left'}: {str(exc)[:160]}")
     if answer is None:
-        raise last_exc
+        raise last_exc or RuntimeError("All AI providers returned empty answers")
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": [{"type": "text", "text": user_text}]},

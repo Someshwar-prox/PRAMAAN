@@ -229,6 +229,8 @@
     <label><input type="checkbox" id="layerEvidence" checked> Evidence (water / SAR)</label>
     <label>After opacity <input type="range" id="compareRange" min="0" max="100" value="55"></label>
     <label><input type="checkbox" id="swipeToggle"> Before / after swipe slider</label>
+    <label id="vecRoadsRow" hidden><input type="checkbox" id="vecRoadsChk" checked> Affected roads (OSM)</label>
+    <label id="vecPlacesRow" hidden><input type="checkbox" id="vecPlacesChk" checked> Affected villages &amp; facilities (OSM)</label>
     <span class="meta">Cyan = optical confirmed · Amber = SAR candidate · Grey-white = cloud</span>
   </div>
 </main>
@@ -517,6 +519,9 @@ function handleJobResult(result) {
   const meta = `Intent: ${result.facts?.intent || '?'} · Verifier: ${verifier.passed ? 'passed' : 'fallback'} (${verifier.checked || 0} numbers) · Source: ${result.answer_source || 'model'}`;
   const el = appendMsg('assistant', escHtml(result.answer || '') + `<p class="meta">${meta}</p>`);
   updateLegendF1(result.facts?.sar?.validation_on_clear?.f1);
+  if (result.facts?.vector && window.__pramaanMap?.addVectorLayers) {
+    window.__pramaanMap.addVectorLayers(result.facts.vector);
+  }
   if (result.ui_actions) {
     applyUiActions(result.ui_actions);
     renderProofChips(el, result.ui_actions);
@@ -711,6 +716,9 @@ async function sendChat(overrideText) {
       const askEl = appendMsg('assistant', escHtml(data.answer || '') +
         `<p class="meta">Intent: ${data.facts.intent} · Verifier: ${data.verifier.passed ? 'passed' : 'fallback'} (${data.verifier.checked} numbers)${data.facts?.intake?.missing_scl ? ' · Cloud masking: downgraded (no SCL in input)' : ''}</p>`);
       updateLegendF1(data.facts?.sar?.validation_on_clear?.f1);
+      if (data.facts?.vector && window.__pramaanMap?.addVectorLayers) {
+        window.__pramaanMap.addVectorLayers(data.facts.vector);
+      }
       if (data.ui_actions) { applyUiActions(data.ui_actions); renderProofChips(askEl, data.ui_actions); }
       if (window.__pramaanMap?.addEvidenceLayers && data.facts.footprint_lonlat) {
         const token = data.overlay_url.split('/').slice(-1)[0];
@@ -1144,7 +1152,68 @@ try {
     setTimeout(startRotation, reducedMotion ? 0 : 1300);
   });
 
-  window.__pramaanMap = {getMap: () => map, getAfterMap: () => afterMap, drawAoi, addEvidenceLayers,
+  // ---- Task 4: OSM vector layers (roads + places) with hover tooltips ----
+  let vecHoverBound = false;
+  function addVectorLayers(vector) {
+    if (!map || !vector || vector.status !== 'ok') return;
+    const roads = vector.roads_geojson;
+    const places = vector.places_geojson;
+    [map, afterMap].forEach(m => {
+      if (!m) return;
+      try {
+        if (roads && roads.features?.length) {
+          if (m.getLayer('vec-roads')) m.removeLayer('vec-roads');
+          if (m.getSource('vec-roads')) m.removeSource('vec-roads');
+          m.addSource('vec-roads', {type: 'geojson', data: roads});
+          m.addLayer({id: 'vec-roads', type: 'line', source: 'vec-roads',
+            paint: {'line-color': '#FF9100', 'line-width': 3, 'line-opacity': 0.9}});
+        }
+        if (places && places.features?.length) {
+          if (m.getLayer('vec-places')) m.removeLayer('vec-places');
+          if (m.getSource('vec-places')) m.removeSource('vec-places');
+          m.addSource('vec-places', {type: 'geojson', data: places});
+          m.addLayer({id: 'vec-places', type: 'circle', source: 'vec-places',
+            paint: {'circle-radius': 6, 'circle-color': '#00E5FF',
+                    'circle-stroke-color': '#101214', 'circle-stroke-width': 1.5}});
+        }
+      } catch (e) { /* progressive enhancement */ }
+    });
+    const rr = document.getElementById('vecRoadsRow');
+    const pr = document.getElementById('vecPlacesRow');
+    if (rr) rr.hidden = !(roads && roads.features?.length);
+    if (pr) pr.hidden = !(places && places.features?.length);
+    const roadsChk = document.getElementById('vecRoadsChk');
+    const placesChk = document.getElementById('vecPlacesChk');
+    if (roadsChk && !roadsChk.dataset.bound) {
+      roadsChk.dataset.bound = '1';
+      roadsChk.addEventListener('change', (e) => {
+        [map, afterMap].forEach(m => { try { if (m && m.getLayer('vec-roads')) m.setLayoutProperty('vec-roads', 'visibility', e.target.checked ? 'visible' : 'none'); } catch (err) {} });
+      });
+    }
+    if (placesChk && !placesChk.dataset.bound) {
+      placesChk.dataset.bound = '1';
+      placesChk.addEventListener('change', (e) => {
+        [map, afterMap].forEach(m => { try { if (m && m.getLayer('vec-places')) m.setLayoutProperty('vec-places', 'visibility', e.target.checked ? 'visible' : 'none'); } catch (err) {} });
+      });
+    }
+    if (!vecHoverBound && maplibregl.Popup) {
+      vecHoverBound = true;
+      const popup = new maplibregl.Popup({closeButton: false, closeOnClick: false});
+      map.on('mousemove', (e) => {
+        const layers = ['vec-places', 'vec-roads'].filter(id => { try { return map.getLayer(id); } catch (err) { return false; } });
+        if (!layers.length) return;
+        const feats = map.queryRenderedFeatures(e.point, {layers});
+        if (!feats.length) { popup.remove(); return; }
+        const p = feats[0].properties || {};
+        const label = p.name || p.kind || 'Affected feature';
+        const sub = p.kind ? ` (${p.kind})` : (p.km ? ` · ${p.km} km in flood extent` : '');
+        popup.setLngLat(e.lngLat).setHTML(`<strong>${label}</strong>${sub}`).addTo(map);
+      });
+      map.on('mouseout', () => popup.remove());
+    }
+  }
+
+  window.__pramaanMap = {getMap: () => map, getAfterMap: () => afterMap, drawAoi, addEvidenceLayers, addVectorLayers,
     isolateLayer, applyUiActions, enableSwipe, setSwipe,
     setBbox: (b, windows) => {
       if (windows) currentWindows = windows;
