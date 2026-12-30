@@ -246,7 +246,10 @@ def ask(question: str, facts: dict, trace: list[str],
     trace.append(
         f"AI call: provider={config['provider']} model={config['model']} "
         f"latency={elapsed}s tokens={usage.get('total_tokens', 'not returned')}")
+    from app.ui_actions import build_ui_actions
+
     return {"answer": answer, "facts": facts, "trace": trace,
             "provider": config["provider"], "model": config["model"],
             "usage": usage, "elapsed_s": elapsed,
-            "verifier": verdict, "answer_source": source}
+            "verifier": verdict, "answer_source": source,
+            "ui_actions": build_ui_actions(facts)}

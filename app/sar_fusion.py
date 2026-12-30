@@ -143,17 +143,17 @@ def render_fusion_overlay(s2_before: Path, s2_after: Path,
         return np.asarray(im.resize((out_w, out_h), Image.NEAREST)) > 0
 
     cloud = decimate(classes["cloud_no_candidate"])
-    img[cloud] = img[cloud] * 0.35 + np.array([130.0, 130.0, 130.0]) * 0.65
+    img[cloud] = img[cloud] * 0.35 + np.array([205.0, 205.0, 200.0]) * 0.65
     persistent = decimate(classes["persistent_water"])
-    img[persistent] = [0, 60, 255]
+    img[persistent] = [0, 150, 200]
     sar_clear = decimate(classes["sar_only_clear_gain"])
-    img[sar_clear] = [255, 140, 0]
+    img[sar_clear] = [255, 145, 0]  # Amber: SAR candidate
     optical_only = decimate(classes["optical_only_gain"])
-    img[optical_only] = [255, 0, 200]
+    img[optical_only] = [120, 230, 255]  # pale cyan: optical only
     agree = decimate(classes["both_agree_gain"])
-    img[agree] = [255, 235, 0]
+    img[agree] = [0, 229, 255]  # Electric Cyan: optical confirmed
     under_cloud = decimate(classes["sar_candidate_under_cloud"])
-    img[under_cloud] = [0, 190, 255]
+    img[under_cloud] = [255, 145, 0]  # Amber: SAR candidate under cloud
 
     buf = io.BytesIO()
     Image.fromarray(np.clip(img, 0, 255).astype(np.uint8)).save(buf, format="PNG")

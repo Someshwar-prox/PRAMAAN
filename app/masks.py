@@ -131,11 +131,11 @@ def render_overlay(before_path: Path, after_path: Path, max_side: int = 768) -> 
         return np.asarray(img.resize((out_w, out_h), Image.NEAREST)) > 0
 
     cloud = decimate(masks["cloud_either"])
-    img[cloud] = img[cloud] * 0.35 + np.array([130.0, 130.0, 130.0]) * 0.65
+    img[cloud] = img[cloud] * 0.35 + np.array([205.0, 205.0, 200.0]) * 0.65
     persistent = decimate(masks["persistent"]) & ~cloud
-    img[persistent] = [0, 60, 255]
+    img[persistent] = [0, 150, 200]
     gain = decimate(masks["gain"]) & ~cloud
-    img[gain] = [0, 190, 255]
+    img[gain] = [0, 229, 255]  # Electric Cyan: optical confirmed
 
     buf = io.BytesIO()
     Image.fromarray(np.clip(img, 0, 255).astype(np.uint8)).save(buf, format="PNG")

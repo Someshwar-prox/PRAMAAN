@@ -32,8 +32,9 @@ from app.jobs import (
 from app.llm_client import provider_config
 from app.masks import compute_masks, render_overlay
 from app.plan import preflight as plan_preflight
-from app.plan import resolve_plan
-from app.preview import render_preview
+from app.plan import resolve_plan, suggest as geocode_suggest
+from app.preview import preview_corners_lonlat, render_preview, render_preview_geo
+from app.ui_actions import empty_ui_actions
 from app.sar_fusion import compute_fusion, render_fusion_overlay
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -117,6 +118,7 @@ async def checks(before: UploadFile = File(...), after: UploadFile = File(...)) 
     result = analyse_pair(before_path, after_path,
                           before.filename or "before.tif",
                           after.filename or "after.tif")
+    result["before"]["preview_corners_lonlat"] = preview_corners_lonlat(before_path)
     result["before"]["preview_url"] = f"/api/preview/{token}/before"
     result["after"]["preview_url"] = f"/api/preview/{token}/after"
     return result
@@ -129,7 +131,7 @@ def preview(token: str, which: str) -> Response:
     path = UPLOAD_ROOT / token / f"{which}.tif"
     if not path.exists():
         raise HTTPException(status_code=404, detail="Preview not found.")
-    return Response(render_preview(path), media_type="image/png",
+    return Response(render_preview_geo(path), media_type="image/png",
                     headers={"Cache-Control": "no-store"})
 
 
@@ -142,6 +144,7 @@ def sample_checks() -> dict:
                    ".venv/bin/python scripts/fetch_valencia_data.py")
     result = analyse_pair(SAMPLE_BEFORE, SAMPLE_AFTER,
                           SAMPLE_BEFORE.name, SAMPLE_AFTER.name)
+    result["before"]["preview_corners_lonlat"] = preview_corners_lonlat(SAMPLE_BEFORE)
     result["before"]["preview_url"] = "/api/sample/preview/before"
     result["after"]["preview_url"] = "/api/sample/preview/after"
     return result
@@ -152,7 +155,7 @@ def sample_preview(which: str) -> Response:
     path = {"before": SAMPLE_BEFORE, "after": SAMPLE_AFTER}.get(which)
     if path is None or not path.exists():
         raise HTTPException(status_code=404, detail="Sample preview not found.")
-    return Response(render_preview(path), media_type="image/png",
+    return Response(render_preview_geo(path), media_type="image/png",
                     headers={"Cache-Control": "no-store"})
 
 
@@ -392,6 +395,7 @@ def fetch_checks(job_id: str) -> dict:
     result = analyse_pair(job_dir / "optical_before.tif",
                           job_dir / "optical_after.tif",
                           "optical_before.tif", "optical_after.tif")
+    result["before"]["preview_corners_lonlat"] = preview_corners_lonlat(job_dir / "optical_before.tif")
     result["before"]["preview_url"] = f"/api/fetch/{job_id}/preview/before"
     result["after"]["preview_url"] = f"/api/fetch/{job_id}/preview/after"
     return result
@@ -402,7 +406,7 @@ def fetch_preview(job_id: str, which: str) -> Response:
     if which not in ("before", "after"):
         raise HTTPException(status_code=404, detail="Preview not found.")
     path = _job_dir(job_id) / f"optical_{which}.tif"
-    return Response(render_preview(path), media_type="image/png",
+    return Response(render_preview_geo(path), media_type="image/png",
                     headers={"Cache-Control": "no-store"})
 
 
@@ -554,18 +558,42 @@ def plan_resolve(payload: dict = Body(...)) -> dict:
             status_code=502, detail=f"Place resolution failed: {exc}") from exc
 
 
+@app.get("/api/geocode/suggest")
+def geocode_suggest_endpoint(q: str = "") -> dict:
+    """Autocomplete proxy (Photon-only, cached; PIN-aware). Never Nominatim."""
+    return {"query": q, "suggestions": geocode_suggest(q)}
+
+
+@app.get("/api/sample/preview-geo/{which}")
+def sample_preview_geo(which: str) -> Response:
+    path = {"before": SAMPLE_BEFORE, "after": SAMPLE_AFTER}.get(which)
+    if path is None or not path.exists():
+        raise HTTPException(status_code=404, detail="Sample preview not found.")
+    return Response(render_preview_geo(path), media_type="image/png",
+                    headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/chat")
 def chat(payload: dict = Body(...)) -> dict:
     message = str(payload.get("message", "")).strip()
     if not message:
         raise HTTPException(status_code=400, detail="Field 'message' is required.")
     try:
-        return chat_message(message, payload.get("current_plan"))
+        result = chat_message(message, payload.get("current_plan"))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=502, detail=f"Chat failed: {exc}") from exc
+    # Deterministic ui_actions (never LLM-built): plan drafts fit to their box.
+    if "ui_actions" not in result:
+        draft = result.get("draft") or {}
+        bbox = draft.get("bbox")
+        actions = empty_ui_actions(bbox)
+        if result.get("mode") == "plan" and bbox:
+            actions["fit_bbox"] = bbox
+        result["ui_actions"] = actions
+    return result
 
 
 @app.post("/api/plan/preflight")

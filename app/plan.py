@@ -89,6 +89,40 @@ def geocode(query: str) -> list[dict]:
     return results
 
 
+_SUGGEST_CACHE: dict[str, list[dict]] = {}
+
+
+def suggest(query: str) -> list[dict]:
+    """Lightweight autocomplete for keystroke-driven UI (Task 2).
+
+    Photon only -- never Nominatim (rate limits) on keystrokes.
+    6-digit Indian PINs resolve via the postal lookup to districts.
+    Results cached in-process; empty list on upstream failure.
+    """
+    q = (query or "").strip()
+    if len(q) < 3:
+        return []
+    key = q.lower()
+    if key in _SUGGEST_CACHE:
+        return _SUGGEST_CACHE[key]
+    out: list[dict] = []
+    try:
+        pin_m = _PIN_RE.search(q)
+        if pin_m and re.fullmatch(r"\d{6}", q.replace(" ", "")):
+            try:
+                out = _pin_candidates(pin_m.group(0))[:6]
+            except Exception:
+                out = []
+        else:
+            out = _geocode_photon(q)[:6]
+    except Exception:
+        out = []
+    out = [{"label": c["label"], "lon": c["lon"], "lat": c["lat"],
+            "source": c.get("source", "photon")} for c in out]
+    _SUGGEST_CACHE[key] = out
+    return out
+
+
 def _pin_candidates(pin: str) -> list[dict]:
     url = f"https://api.postalpincode.in/pincode/{pin}"
     req = urllib.request.Request(url, headers={"User-Agent": "Pramaan/0.1"})
