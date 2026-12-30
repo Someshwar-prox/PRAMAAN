@@ -263,10 +263,18 @@ def ask(question: str, facts: dict, trace: list[str],
     (quota/5xx/timeout/network). When a Nebius key is present it is
     the sole provider. Verifier retry stays on the successful provider.
     """
-    if sar_before is not None and sar_after is not None:
-        overlay_png = render_fusion_overlay(s2_before, s2_after, sar_before, sar_after)
+    # Vision hook (Task 6): 3-panel critic payload unless mode=off.
+    # auto/on attempt vision; provider 503s auto-retry facts-only below.
+    from app.vision import build_critic_payload, vision_enabled, vision_mode
+
+    if vision_enabled():
+        try:
+            overlay_png = build_critic_payload(s2_before, s2_after, sar_before, sar_after)
+        except Exception:
+            overlay_png = None
     else:
-        overlay_png = render_overlay(s2_before, s2_after)
+        overlay_png = None
+        trace.append("Vision disabled via PRAMAAN_VISION_MODE=off; facts-only answering")
     # Model-facing facts: strip bulky GeoJSON geometry (kept in the
     # returned facts for UI/export; geometry in the prompt bloats the
     # context and can exhaust a reasoning model's output budget).
@@ -282,11 +290,8 @@ def ask(question: str, facts: dict, trace: list[str],
         f"Question: {question}\n\nFACTS JSON:\n{json.dumps(llm_facts, indent=2)}")
     content: list[dict] = [{"type": "text", "text": user_text}]
     if overlay_png:
-        img = Image.open(io.BytesIO(overlay_png)).convert("RGB")
-        img.thumbnail((512, 512))
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=82)
-        b64 = base64.b64encode(buf.getvalue()).decode()
+        # build_critic_payload already returns a sized JPEG composite.
+        b64 = base64.b64encode(overlay_png).decode()
         content.append({
             "type": "image_url",
             "image_url": {"url": f"data:image/jpeg;base64,{b64}"},

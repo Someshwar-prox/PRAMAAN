@@ -1,0 +1,11 @@
+.git
+.venv
+__pycache__
+*.pyc
+.env
+cache
+uploads
+logs
+tests
+*.md
+assets
