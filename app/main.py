@@ -638,6 +638,91 @@ def jobs_cancel(job_id: str) -> dict:
     return {"job_id": job_id, "cancelled": ok, "status": get_job(job_id).status}
 
 
+# ---- Audit export (Task 5) ----
+
+def _export_payload(source: str, job_id: str | None):
+    """Resolve (meta, facts, trace, answer, verifier, paths) for export."""
+    import time as _time
+
+    from app.exporter import build_geojson, build_json_bundle, build_pdf, build_zip
+
+    if source == "job":
+        state = get_job(job_id or "")
+        if not state:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        if state.status != "done" or not state.result:
+            raise HTTPException(status_code=409, detail=f"Job not finished (status: {state.status}).")
+        result = state.result
+        job_dir = FETCH_ROOT / job_id
+        paths = {"optical_before": job_dir / "optical_before.tif",
+                 "optical_after": job_dir / "optical_after.tif",
+                 "sar_before": job_dir / "sar_before.tif",
+                 "sar_after": job_dir / "sar_after.tif"}
+        manifest = None
+        mf = job_dir / "manifest.json"
+        if mf.exists():
+            import json as _json
+
+            manifest = _json.loads(mf.read_text())
+        meta = {"source": "async-job", "job_id": job_id,
+                "question": (result.get("facts") or {}).get("question"),
+                "manifest": manifest, "exported_at": int(_time.time()),
+                "answer_source": result.get("answer_source")}
+        return meta, result["facts"], result.get("trace", []), result.get("answer"), result.get("verifier"), paths
+
+    # bundled sample
+    from app.engine import _template_fallback, build_facts as _bf
+    from app.verifier import verify_answer as _va
+
+    facts, trace = _bf(DEFAULT_QUESTION, SAMPLE_BEFORE, SAMPLE_AFTER,
+                       SAMPLE_SAR_BEFORE, SAMPLE_SAR_AFTER)
+    answer = _template_fallback(facts)
+    meta = {"source": "bundled-valencia-sample", "job_id": None,
+            "question": DEFAULT_QUESTION, "manifest": None,
+            "exported_at": int(_time.time()), "answer_source": "templated-fallback"}
+    paths = {"optical_before": SAMPLE_BEFORE, "optical_after": SAMPLE_AFTER,
+             "sar_before": SAMPLE_SAR_BEFORE, "sar_after": SAMPLE_SAR_AFTER}
+    return meta, facts, trace, answer, _va(answer, facts), paths
+
+
+def _export_response(source: str, job_id: str | None, fmt: str):
+    import json as _json
+
+    from fastapi.responses import Response as _Resp
+
+    from app.exporter import build_geojson, build_json_bundle, build_pdf, build_zip
+
+    fmt = (fmt or "json").lower()
+    if fmt not in ("pdf", "geojson", "json", "zip"):
+        raise HTTPException(status_code=400, detail="format must be pdf|geojson|json|zip")
+    meta, facts, trace, answer, verifier, paths = _export_payload(source, job_id)
+    stem = f"pramaan-{job_id or 'sample'}"
+    headers = {"Content-Disposition": f'attachment; filename="{stem}.{fmt}"'}
+    if fmt == "json":
+        body = _json.dumps(build_json_bundle(meta, facts, trace, answer, verifier, paths), indent=2)
+        return _Resp(body, media_type="application/json", headers=headers)
+    if fmt == "geojson":
+        body = _json.dumps(build_geojson(facts, paths), indent=2)
+        return _Resp(body, media_type="application/geo+json", headers=headers)
+    if fmt == "pdf":
+        return _Resp(build_pdf(meta, facts, trace, answer, verifier, paths),
+                     media_type="application/pdf", headers=headers)
+    return _Resp(build_zip(meta, facts, trace, answer, verifier, paths),
+                 media_type="application/zip", headers=headers)
+
+
+@app.get("/api/jobs/{job_id}/export")
+def jobs_export(job_id: str, format: str = "json"):
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return _export_response("job", job_id, format)
+
+
+@app.get("/api/sample/export")
+def sample_export(format: str = "json"):
+    return _export_response("sample", None, format)
+
+
 @app.post("/api/plan/resolve")
 def plan_resolve(payload: dict = Body(...)) -> dict:
     text = str(payload.get("text", "")).strip()

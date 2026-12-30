@@ -135,6 +135,16 @@
   .suggest-list button:hover, .suggest-list button:focus-visible { background: rgba(230,159,0,0.15); }
   .proof-chip { margin: 0.35rem 0.3rem 0 0; min-height: 0; padding: 0.3rem 0.6rem;
     font-size: 0.8rem; background: transparent; color: var(--text); border-color: var(--line-strong); }
+  .preset-row { display: flex; flex-wrap: wrap; gap: 0.25rem; padding: 0 0.8rem 0.4rem; flex: none; }
+  .export-wrap { position: absolute; right: 0.7rem; top: 3.4rem; z-index: 6; }
+  .export-btn { background: rgba(16,18,20,0.94); color: var(--text); border: 1px solid var(--line-strong);
+    border-radius: 4px; padding: 0.35rem 0.7rem; font-size: 0.85rem; min-height: 0; }
+  .export-menu { position: absolute; right: 0; top: calc(100% + 4px); background: var(--ink-1);
+    border: 1px solid var(--line-strong); border-radius: 6px; padding: 0.35rem; min-width: 180px;
+    display: grid; gap: 0.15rem; }
+  .export-menu[hidden] { display: none; }
+  .export-menu a { color: var(--text); text-decoration: none; padding: 0.4rem 0.55rem; border-radius: 4px; font-size: 0.85rem; }
+  .export-menu a:hover, .export-menu a:focus-visible { background: rgba(230,159,0,0.15); }
   .share-btn { background: transparent; border: 1px solid var(--line-strong); color: var(--text-2);
     min-height: 0; padding: 0.3rem 0.6rem; font-size: 0.8rem; font-weight: 400; }
   @media (max-width: 768px) {
@@ -181,6 +191,11 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
       </button>
     </div>
+    <div class="preset-row" role="group" aria-label="Showcase presets">
+      <button type="button" class="secondary suggest-chip preset-btn" data-preset="valencia">Valencia flood (bundled)</button>
+      <button type="button" class="secondary suggest-chip preset-btn" data-preset="assam">Assam flood (STAC)</button>
+      <button type="button" class="secondary suggest-chip preset-btn" data-preset="ndvi">Vegetation change (NDVI)</button>
+    </div>
     <div id="chatThread" aria-live="polite"></div>
     <div class="chat-composer">
       <div class="composer-wrap">
@@ -222,6 +237,14 @@
   <div id="inspectorPopover" class="inspector-popover" hidden aria-label="Stage details"></div>
   <div id="aoiPill" class="map-pill" hidden></div>
   <button type="button" id="globeBtn" class="map-globe-btn" aria-label="Return to globe view">Globe</button>
+  <div class="export-wrap">
+    <button type="button" id="exportBtn" class="export-btn" aria-haspopup="true" aria-expanded="false">Export</button>
+    <div id="exportMenu" class="export-menu" hidden aria-label="Export formats">
+      <a id="exportPdf" href="#" download>PDF audit report</a>
+      <a id="exportGeojson" href="#" download>GeoJSON extent</a>
+      <a id="exportZip" href="#" download>Full audit ZIP</a>
+    </div>
+  </div>
   <div id="layerCard" class="layer-card" hidden aria-label="Map layers">
     <strong>Layers</strong>
     <label><input type="checkbox" id="layerBefore" checked> Before imagery</label>
@@ -310,6 +333,103 @@ function applyShareParamsOnLoad() {
     } else if (tries > 0) setTimeout(() => tryApply(tries - 1), 500);
   };
   tryApply(20);
+}
+function renderSampleResult(data, questionLabel) {
+  const checksP = fetch('/api/sample/checks').then(r => r.json()).catch(() => null);
+  checksP.then(checks => {
+    if (!checks?.before?.bounds_lonlat) return;
+    // addEvidenceLayers no-ops until the map finished loading; retry briefly.
+    let tries = 0;
+    const attempt = () => {
+      if (window.__pramaanMap?.addEvidenceLayers) {
+        window.__pramaanMap.addEvidenceLayers({
+          beforeUrl: '/api/sample/preview-geo/before',
+          afterUrl: '/api/sample/preview-geo/after',
+          evidenceUrl: '/api/sample/fusion/preview',
+          bounds: checks.before.bounds_lonlat,
+          corners: checks.before.preview_corners_lonlat || undefined});
+      }
+      const card = document.getElementById('layerCard');
+      if (card && card.hidden && tries < 12) {
+        tries += 1;
+        setTimeout(attempt, 700);
+      } else if (data.facts?.vector && window.__pramaanMap?.addVectorLayers) {
+        window.__pramaanMap.addVectorLayers(data.facts.vector);
+      }
+    };
+    attempt();
+  });
+  const verifier = data.verifier || {};
+  const meta = `Intent: ${data.facts?.intent || '?'} · Verifier: ${verifier.passed ? 'passed' : 'fallback'} (${verifier.checked || 0} numbers) · Source: ${data.answer_source || 'model'}`;
+  const el = appendMsg('assistant', escHtml(data.answer || '') + `<p class="meta">${meta}</p>`);
+  updateLegendF1(data.facts?.sar?.validation_on_clear?.f1);
+  if (data.facts?.vector && window.__pramaanMap?.addVectorLayers) {
+    window.__pramaanMap.addVectorLayers(data.facts.vector);
+  }
+  if (data.ui_actions) { applyUiActions(data.ui_actions); renderProofChips(el, data.ui_actions); }
+}
+async function runSamplePreset(question) {
+  appendMsg('assistant', 'Loading bundled Valencia scenes and measuring…');
+  const thinking = thinkingBubble();
+  try {
+    const resp = await fetch('/api/sample/ask?question=' + encodeURIComponent(question));
+    const data = await resp.json();
+    thinking.remove();
+    if (!resp.ok) throw new Error((data.detail && data.detail.explanation) || data.detail || ('Sample ask failed: ' + resp.status));
+    renderSampleResult(data, question);
+  } catch (err) {
+    thinking.remove();
+    appendMsg('assistant', 'Sample preset failed: ' + escHtml(err.message));
+  }
+}
+function wirePresets() {
+  document.querySelectorAll('.preset-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const kind = btn.dataset.preset;
+      if (kind === 'valencia') {
+        lastQuestion = 'Where did the floodwater spread, and which villages are cut off?';
+        appendMsg('user', escHtml('Valencia flood preset (bundled Oct 2024 scenes)'));
+        runSamplePreset(lastQuestion);
+      } else if (kind === 'ndvi') {
+        lastQuestion = 'How did vegetation condition change (NDVI) between before and after?';
+        appendMsg('user', escHtml('Vegetation change preset (NDVI on bundled scenes)'));
+        runSamplePreset(lastQuestion);
+      } else if (kind === 'assam') {
+        lastQuestion = 'Where did the floodwater spread in Assam (Dibrugarh)?';
+        appendMsg('user', escHtml('Assam flood preset (Dibrugarh, STAC fetch)'));
+        // Documented Dibrugarh-area scenes: S2 2024-05-22 -> 2024-07-26 (T46RGR).
+        const draft = {place_label: 'Dibrugarh, Assam (preset)',
+          bbox: [94.895, 27.40, 95.005, 27.50],
+          before_window: ['2024-05-15', '2024-05-31'],
+          after_window: ['2024-07-20', '2024-07-31']};
+        syncMapToDraft(draft);
+        runAsyncFetch(draft);
+      }
+    });
+  });
+}
+function wireExport() {
+  const btn = document.getElementById('exportBtn');
+  const menu = document.getElementById('exportMenu');
+  if (!btn || !menu) return;
+  const setLinks = () => {
+    const base = pipelineJobId ? `/api/jobs/${pipelineJobId}/export` : '/api/sample/export';
+    document.getElementById('exportPdf').href = `${base}?format=pdf`;
+    document.getElementById('exportGeojson').href = `${base}?format=geojson`;
+    document.getElementById('exportZip').href = `${base}?format=zip`;
+  };
+  btn.addEventListener('click', () => {
+    const open = menu.hidden;
+    menu.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+    if (open) setLinks();
+  });
+  document.addEventListener('click', (e) => {
+    if (!menu.contains(e.target) && e.target !== btn) {
+      menu.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+    }
+  });
 }
 function wireAutocomplete() {
   const list = document.getElementById('suggestList');
@@ -781,6 +901,8 @@ document.getElementById('panelExpand').addEventListener('click', () => {
 wireAutocomplete();
 updateShareButton();
 applyShareParamsOnLoad();
+wirePresets();
+wireExport();
 </script>
 
 <script type="module">
