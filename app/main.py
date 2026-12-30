@@ -92,10 +92,9 @@ def _validate_raster(path: Path, filename: str) -> None:
 
 async def _save_upload(upload: UploadFile, dest: Path) -> None:
     if not upload.filename or not upload.filename.lower().endswith((".tif", ".tiff")):
-        raise HTTPException(
-            status_code=400,
-            detail=f"'{upload.filename}' is not a .tif/.tiff file.",
-        )
+        from app.intake import rejection as _intake_rejection
+
+        raise HTTPException(status_code=400, detail=_intake_rejection(upload.filename or ""))
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("wb") as out:
         while chunk := await upload.read(1024 * 1024):
@@ -304,7 +303,8 @@ DEFAULT_QUESTION = "Where did the floodwater spread, and which villages are cut 
 
 
 def _run_ask(question: str, s2b: Path, s2a: Path,
-             sarb: Path | None, sara: Path | None) -> dict:
+             sarb: Path | None, sara: Path | None,
+             intake_meta: dict | None = None) -> dict:
     _brick2_gate(s2b, s2a, s2b.name, s2a.name)  # refusal before any AI call
     config = provider_config()
     if config is None:
@@ -313,7 +313,7 @@ def _run_ask(question: str, s2b: Path, s2a: Path,
             detail="AI engine not configured: set OPENROUTER_API_KEY (dev) "
                    "or NEBIUS_API_KEY (submission) in PRAMAAN/.env.")
     try:
-        facts, trace = build_facts(question, s2b, s2a, sarb, sara)
+        facts, trace = build_facts(question, s2b, s2a, sarb, sara, intake_meta=intake_meta)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
@@ -355,8 +355,44 @@ async def ask(s2_before: UploadFile = File(...), s2_after: UploadFile = File(...
         if upload is not None:
             await _save_upload(upload, paths[key])
             _validate_raster(paths[key], upload.filename or key)
+    # Intake normalization (Task 3): align optical pair, synthetic-SCL
+    # downgrade when absent, reproject SAR onto the optical grid.
+    # Already-aligned prepared inputs pass through unchanged.
+    from app.intake import normalize_optical_pair, normalize_sar_pair
+
+    try:
+        opt_norm = normalize_optical_pair(paths["s2_before"], paths["s2_after"],
+                                          work / "normalized")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    intake_meta: dict = {
+        "missing_scl": bool(opt_norm["missing_scl"]),
+        "optical_reprojected": bool(opt_norm["reprojected"]),
+        "sar_reprojected": False,
+        "cloud_masking": "missing-scl-downgrade" if opt_norm["missing_scl"] else "scl",
+        "source": "upload-intake",
+    }
+    if opt_norm["before"] != paths["s2_before"]:
+        (work / "s2_before.tif").write_bytes(Path(opt_norm["before"]).read_bytes())
+    if opt_norm["after"] != paths["s2_after"]:
+        (work / "s2_after.tif").write_bytes(Path(opt_norm["after"]).read_bytes())
+    paths["s2_before"], paths["s2_after"] = work / "s2_before.tif", work / "s2_after.tif"
+    if paths["sar_before"] and paths["sar_after"]:
+        try:
+            sar_norm = normalize_sar_pair(paths["sar_before"], paths["sar_after"],
+                                          paths["s2_before"], work / "normalized")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        intake_meta["sar_reprojected"] = bool(sar_norm["reprojected"])
+        if sar_norm["before"] != paths["sar_before"]:
+            (work / "sar_before.tif").write_bytes(Path(sar_norm["before"]).read_bytes())
+        if sar_norm["after"] != paths["sar_after"]:
+            (work / "sar_after.tif").write_bytes(Path(sar_norm["after"]).read_bytes())
     result = _run_ask(question, paths["s2_before"], paths["s2_after"],
-                      paths["sar_before"], paths["sar_after"])
+                      paths["sar_before"] if paths["sar_before"] else None,
+                      paths["sar_after"] if paths["sar_after"] else None,
+                      intake_meta=intake_meta)
+    result["intake"] = intake_meta
     if paths["sar_before"]:
         result["overlay_url"] = f"/api/fusion/preview/{token}"
     else:  # Brick 2 overlay endpoint expects before.tif/after.tif names
@@ -364,6 +400,64 @@ async def ask(s2_before: UploadFile = File(...), s2_after: UploadFile = File(...
         (work / "after.tif").write_bytes(paths["s2_after"].read_bytes())
         result["overlay_url"] = f"/api/masks/preview/{token}"
     return result
+
+
+async def _save_raw(upload: UploadFile, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with dest.open("wb") as out:
+        while chunk := await upload.read(1024 * 1024):
+            out.write(chunk)
+
+
+@app.post("/api/intake")
+async def intake(optical_before: UploadFile | None = File(default=None),
+                 optical_after: UploadFile | None = File(default=None),
+                 sar_before: UploadFile | None = File(default=None),
+                 sar_after: UploadFile | None = File(default=None)) -> dict:
+    """Messy-data intake: manifest + band roles + normalization preview.
+
+    Non-georeferenced files (PNG/JPG) are quarantined in `rejected`
+    with a structured explanation instead of failing the whole request.
+    """
+    from app.intake import build_dataset_manifest, inspect_file
+    from app.intake import normalize_optical_pair, normalize_sar_pair
+
+    token = uuid.uuid4().hex
+    work = UPLOAD_ROOT / token
+    slots = {"optical_before": optical_before, "optical_after": optical_after,
+             "sar_before": sar_before, "sar_after": sar_after}
+    entries: dict[str, dict] = {}
+    saved: dict[str, Path] = {}
+    for slot, upload in slots.items():
+        if upload is None:
+            continue
+        filename = upload.filename or slot
+        dest = work / f"{slot}{Path(filename).suffix.lower() or '.bin'}"
+        await _save_raw(upload, dest)
+        saved[slot] = dest
+        entries[slot] = inspect_file(dest, filename)
+
+    manifest = build_dataset_manifest(entries)
+    normalization: dict | None = None
+    ob, oa = saved.get("optical_before"), saved.get("optical_after")
+    if (ob and oa and entries.get("optical_before", {}).get("status") == "ok"
+            and entries.get("optical_after", {}).get("status") == "ok"):
+        try:
+            opt_norm = normalize_optical_pair(ob, oa, work / "normalized")
+            normalization = {
+                "missing_scl": bool(opt_norm["missing_scl"]),
+                "optical_reprojected": bool(opt_norm["reprojected"]),
+                "sar_reprojected": False,
+            }
+            sb, sa = saved.get("sar_before"), saved.get("sar_after")
+            if (sb and sa and entries.get("sar_before", {}).get("status") == "ok"
+                    and entries.get("sar_after", {}).get("status") == "ok"):
+                sar_norm = normalize_sar_pair(sb, sa, Path(opt_norm["before"]),
+                                              work / "normalized")
+                normalization["sar_reprojected"] = bool(sar_norm["reprojected"])
+        except ValueError as exc:
+            normalization = {"error": str(exc)}
+    return {"token": token, "manifest": manifest, "normalization": normalization}
 
 
 def _job_dir(job_id: str) -> Path:

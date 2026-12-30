@@ -707,9 +707,9 @@ async function sendChat(overrideText) {
       const resp = await fetch('/api/ask', {method: 'POST', body: fd});
       const data = await resp.json();
       thinking.remove();
-      if (!resp.ok) throw new Error(data.detail || ('Ask failed: ' + resp.status));
+      if (!resp.ok) throw new Error((data.detail && data.detail.explanation) || data.detail || ('Ask failed: ' + resp.status));
       const askEl = appendMsg('assistant', escHtml(data.answer || '') +
-        `<p class="meta">Intent: ${data.facts.intent} · Verifier: ${data.verifier.passed ? 'passed' : 'fallback'} (${data.verifier.checked} numbers)</p>`);
+        `<p class="meta">Intent: ${data.facts.intent} · Verifier: ${data.verifier.passed ? 'passed' : 'fallback'} (${data.verifier.checked} numbers)${data.facts?.intake?.missing_scl ? ' · Cloud masking: downgraded (no SCL in input)' : ''}</p>`);
       updateLegendF1(data.facts?.sar?.validation_on_clear?.f1);
       if (data.ui_actions) { applyUiActions(data.ui_actions); renderProofChips(askEl, data.ui_actions); }
       if (window.__pramaanMap?.addEvidenceLayers && data.facts.footprint_lonlat) {
@@ -758,7 +758,7 @@ document.getElementById('chatAttach').addEventListener('click', () => {
 document.getElementById('chatFiles').addEventListener('change', (e) => {
   const n = e.target.files.length;
   document.getElementById('attachLabel').textContent =
-    n ? `${n} file(s) attached — order: optical before, optical after, SAR before, SAR after` : '';
+    n ? `${n} file(s) attached — order: optical before, optical after, SAR before, SAR after (messy GeoTIFFs are auto-aligned on intake)` : '';
 });
 document.getElementById('panelToggle').addEventListener('click', (e) => {
   const layout = document.getElementById('layout');

@@ -34,7 +34,10 @@ numbers, place names, village names, or road names.
 listed as missing, say it is not measured / not available.
 - Optical water area is measured only where the sky was clear on \
 both dates. Always state the clear-sky percentage when you quote \
-an optical area.
+an optical area. Exception: if facts.intake.missing_scl is true, \
+say the input had no SCL cloud band, cloud masking was downgraded, \
+and optical areas are unmasked estimates -- never claim clear-sky \
+accuracy for that case.
 - SAR figures are CANDIDATE water, not measured flood extent. \
 Report them as candidates with their uncertainty, never merged \
 into a single total flood number.
@@ -47,7 +50,8 @@ the numbers, (3) limits/what is not known."""
 
 
 def build_facts(question: str, s2_before: Path, s2_after: Path,
-                sar_before: Path | None, sar_after: Path | None) -> tuple[dict, list[str]]:
+                sar_before: Path | None, sar_after: Path | None,
+                intake_meta: dict | None = None) -> tuple[dict, list[str]]:
     """Route, then measure. Raises ValueError (refusal) on failed pair
     checks -- callers must surface this BEFORE any AI call."""
     trace: list[str] = []
@@ -118,11 +122,28 @@ def build_facts(question: str, s2_before: Path, s2_after: Path,
     else:
         facts["sar"] = {"available": False}
 
+    if intake_meta:
+        facts["intake"] = intake_meta
+        if intake_meta.get("missing_scl"):
+            trace.append(
+                "Intake: missing-SCL downgrade - synthetic all-clear SCL "
+                "appended; cloud pixels are NOT masked, optical areas are "
+                "unmasked estimates")
+        if intake_meta.get("optical_reprojected") or intake_meta.get("sar_reprojected"):
+            trace.append(
+                f"Intake normalization: optical_reprojected="
+                f"{bool(intake_meta.get('optical_reprojected'))} "
+                f"sar_reprojected={bool(intake_meta.get('sar_reprojected'))}")
+
     facts["not_in_facts"] = [
         "village or road names / which settlements are cut off",
         "rainfall amounts or causes of the flood",
         "anything outside the uploaded image footprint",
     ] + plan["missing_capabilities"]
+    if intake_meta and intake_meta.get("missing_scl"):
+        facts["not_in_facts"].append(
+            "cloud-masked (SCL) optical accuracy: input had no SCL band, "
+            "so optical areas are unmasked estimates")
     return facts, trace
 
 
@@ -143,6 +164,8 @@ def _template_fallback(facts: dict) -> str:
             f"{s['validation_on_clear']['f1']}).")
     if facts.get("missing_capabilities"):
         lines.append("- Not measured: " + "; ".join(facts["missing_capabilities"]) + ".")
+    if facts.get("intake", {}).get("missing_scl"):
+        lines.append("- Cloud masking downgraded: input had no SCL band, so optical areas are unmasked estimates.")
     lines.append("- Village/road names, rainfall and causes are not in the measured facts.")
     return "\n".join(lines)
 
