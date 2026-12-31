@@ -79,6 +79,76 @@ def fetch_dem_elevation(bbox_lonlat: list[float], optical_path: Path) -> np.ndar
     return elevation
 
 
+REFERENCE_WATER_THRESHOLD_PCT = 80  # JRC-GSW occurrence %: permanent water proxy
+RELIEF_WINDOW_PX = 51  # ~510 m at 10 m pixels for the local-relief proxy
+RELIEF_HIGH_M = 10.0  # relief above this = weak flood plausibility prior
+
+
+def occurrence_to_mask(occurrence: np.ndarray, threshold_pct: int = REFERENCE_WATER_THRESHOLD_PCT) -> np.ndarray:
+    return occurrence >= threshold_pct
+
+
+def fetch_reference_water_mask(bbox_lonlat: list[float], optical_path: Path,
+                               threshold_pct: int = REFERENCE_WATER_THRESHOLD_PCT) -> np.ndarray:
+    """Permanent-water reference mask on the optical grid (JRC-GSW occurrence).
+
+    Cached per AOI+grid+threshold. Raises on catalogue/network failure;
+    callers degrade to the persistent-water-in pair proxy, labelled.
+    """
+    with rasterio.open(optical_path) as opt:
+        dst_transform, dst_crs = opt.transform, opt.crs
+        shape = (opt.height, opt.width)
+    key = _cache_key([round(v, 6) for v in bbox_lonlat] + [threshold_pct],
+                     dst_transform, dst_crs, shape)
+    DEM_CACHE.mkdir(parents=True, exist_ok=True)
+    cache_file = DEM_CACHE / f"refwater-{key}.npy"
+    if cache_file.exists():
+        return np.load(cache_file)
+
+    items = _stac_search("jrc-gsw", bbox_lonlat, "2000-01-01T00:00:00Z/2100-01-01T00:00:00Z", limit=10)
+    if not items:
+        raise ValueError("No JRC Global Surface Water items for this AOI.")
+    href = _signed(items[0]["assets"]["occurrence"]["href"])
+    occ = np.zeros(shape, dtype=np.float32)
+    with rasterio.open(href) as src:
+        reproject(source=rasterio.band(src, 1), destination=occ,
+                  dst_transform=dst_transform, dst_crs=dst_crs, dst_nodata=0,
+                  resampling=Resampling.nearest)
+    mask = occurrence_to_mask(occ, threshold_pct)
+    np.save(cache_file, mask)
+    return mask
+
+
+def terrain_arrays(optical_path: Path, bbox_lonlat: list[float],
+                   threshold_deg: float = DEFAULT_SLOPE_THRESHOLD_DEG,
+                   elevation: np.ndarray | None = None) -> dict:
+    """Slope + local-relief arrays on the optical grid (V3.2 terrain prior).
+
+    Relief proxy = elevation minus local minimum over ~51px window
+    (a HAND-lite plausibility prior, labelled as proxy — not true HAND,
+    which needs flow-accumulation preprocessing we do not run).
+    """
+    from scipy.ndimage import minimum_filter
+
+    if elevation is None:
+        elevation = fetch_dem_elevation(bbox_lonlat, optical_path)
+    with rasterio.open(optical_path) as opt:
+        res_x, res_y = abs(opt.res[0]), abs(opt.res[1])
+        if "4326" in str(opt.crs):
+            res_x *= 111320.0 * float(np.cos(np.radians(bbox_lonlat[1])))
+            res_y *= 111320.0
+    valid = elevation > 0
+    slope = slope_degrees(np.where(valid, elevation, 0.0), res_x, res_y)
+    high_slope = valid & (slope > threshold_deg)
+    filled = np.where(valid, elevation, np.nan)
+    local_min = minimum_filter(np.where(valid, elevation, np.inf),
+                               size=RELIEF_WINDOW_PX, mode="nearest")
+    relief = np.where(valid & np.isfinite(local_min), elevation - local_min, np.nan)
+    return {"elevation": elevation, "valid": valid, "slope_deg": slope,
+            "high_slope": high_slope, "relief_m": relief,
+            "relief_high": np.isfinite(relief) & (relief > RELIEF_HIGH_M)}
+
+
 def slope_filtered_metrics(optical_path: Path, bbox_lonlat: list[float],
                            masks_km2: dict[str, float], pixel_area_m2: float,
                            threshold_deg: float = DEFAULT_SLOPE_THRESHOLD_DEG,
@@ -87,18 +157,10 @@ def slope_filtered_metrics(optical_path: Path, bbox_lonlat: list[float],
 
     masks_km2 maps name -> (mask_array, raw_km2).
     """
-    if elevation is None:
-        elevation = fetch_dem_elevation(bbox_lonlat, optical_path)
-    with rasterio.open(optical_path) as opt:
-        res_x, res_y = abs(opt.res[0]), abs(opt.res[1])
-        # Optical grids from Sentinel-2 are in UTM metres; if a degree
-        # grid ever appears, convert roughly (111320 m per degree lat).
-        if "4326" in str(opt.crs):
-            res_x *= 111320.0 * float(np.cos(np.radians(bbox_lonlat[1])))
-            res_y *= 111320.0
-    valid = elevation > 0
-    slope = slope_degrees(np.where(valid, elevation, 0.0), res_x, res_y)
-    high_slope = valid & (slope > threshold_deg)
+    arrays = terrain_arrays(optical_path, bbox_lonlat, threshold_deg, elevation=elevation)
+    valid = arrays["valid"]
+    high_slope = arrays["high_slope"]
+    relief_high = arrays["relief_high"]
 
     def km2(mask):
         return round(float(mask.sum()) * pixel_area_m2 / 1e6, 3)
@@ -118,6 +180,11 @@ def slope_filtered_metrics(optical_path: Path, bbox_lonlat: list[float],
         "slope_threshold_deg": threshold_deg,
         "high_slope_fraction_of_aoi": round(float(high_slope.sum()) / total, 4) if total else 0.0,
         "high_slope_km2_in_aoi": km2(high_slope),
+        "relief_proxy": {
+            "method": "elevation minus local minimum (51px window); HAND-lite plausibility prior, not true HAND",
+            "relief_high_threshold_m": RELIEF_HIGH_M,
+            "relief_high_km2_in_aoi": km2(relief_high),
+        },
         "filtered": filtered,
         "note": "Slope filter is a sanity overlay reported alongside raw "
                 "metrics; high-slope pixels are steep terrain where SAR/"
