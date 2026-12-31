@@ -80,7 +80,8 @@ def render_preview_geo(path: Path, max_side: int = GEO_MAX_SIDE) -> bytes:
             chans = [chans[0]] * 3
         img = np.dstack(chans)
     buf = io.BytesIO()
-    Image.fromarray(img).save(buf, format="PNG")
+    # JPEG for geo previews: ~10x smaller than PNG at 1400px (audit fix 6).
+    Image.fromarray(img).save(buf, format="JPEG", quality=82)
     return buf.getvalue()
 
 

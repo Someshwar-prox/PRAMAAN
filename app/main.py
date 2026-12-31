@@ -73,6 +73,16 @@ def health() -> dict:
     return {"status": "ok", "bricks": [1, 2, 3, 4, 5]}
 
 
+@app.get("/favicon.ico")
+def favicon() -> Response:
+    svg = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+           b'<rect width="32" height="32" fill="#17191c"/>'
+           b'<rect x="6" y="6" width="20" height="20" fill="none" stroke="#E69F00" stroke-width="3"/>'
+           b'<rect x="13" y="13" width="6" height="6" fill="#E69F00"/></svg>')
+    return Response(svg, media_type="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
@@ -130,7 +140,7 @@ def preview(token: str, which: str) -> Response:
     path = UPLOAD_ROOT / token / f"{which}.tif"
     if not path.exists():
         raise HTTPException(status_code=404, detail="Preview not found.")
-    return Response(render_preview_geo(path), media_type="image/png",
+    return Response(render_preview_geo(path), media_type="image/jpeg",
                     headers={"Cache-Control": "no-store"})
 
 
@@ -154,7 +164,7 @@ def sample_preview(which: str) -> Response:
     path = {"before": SAMPLE_BEFORE, "after": SAMPLE_AFTER}.get(which)
     if path is None or not path.exists():
         raise HTTPException(status_code=404, detail="Sample preview not found.")
-    return Response(render_preview_geo(path), media_type="image/png",
+    return Response(render_preview_geo(path), media_type="image/jpeg",
                     headers={"Cache-Control": "no-store"})
 
 
@@ -500,7 +510,7 @@ def fetch_preview(job_id: str, which: str) -> Response:
     if which not in ("before", "after"):
         raise HTTPException(status_code=404, detail="Preview not found.")
     path = _job_dir(job_id) / f"optical_{which}.tif"
-    return Response(render_preview_geo(path), media_type="image/png",
+    return Response(render_preview_geo(path), media_type="image/jpeg",
                     headers={"Cache-Control": "no-store"})
 
 
@@ -764,7 +774,7 @@ def sample_preview_geo(which: str) -> Response:
     path = {"before": SAMPLE_BEFORE, "after": SAMPLE_AFTER}.get(which)
     if path is None or not path.exists():
         raise HTTPException(status_code=404, detail="Sample preview not found.")
-    return Response(render_preview_geo(path), media_type="image/png",
+    return Response(render_preview_geo(path), media_type="image/jpeg",
                     headers={"Cache-Control": "no-store"})
 
 

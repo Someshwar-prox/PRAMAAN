@@ -90,7 +90,7 @@ def test_suggest_endpoint(monkeypatch):
     assert r.status_code == 200, r.text
     assert r.json()["suggestions"][0]["label"] == "X"
     r = client.get("/api/sample/preview-geo/before")
-    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
 
 
 def test_chat_response_has_ui_actions():
