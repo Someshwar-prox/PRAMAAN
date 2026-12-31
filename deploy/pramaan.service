@@ -1,0 +1,14 @@
+[Unit]
+Description=Pramaan satellite evidence service
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Projects/STEALTH/PRAMAAN
+ExecStart=%h/Projects/STEALTH/PRAMAAN/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target
