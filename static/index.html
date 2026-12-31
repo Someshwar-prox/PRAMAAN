@@ -993,7 +993,8 @@ async function runPreflight() {
     const d = await resp.json();
     if (!resp.ok) throw new Error(d.detail || ('HTTP ' + resp.status));
     pill.textContent = pillText(b) + (d.ready
-      ? ` · ✓ optical ${d.optical_before.datetime.slice(0, 10)} → ${d.optical_after.datetime.slice(0, 10)} · SAR orbit ${d.sar_relative_orbit}`
+      ? ` · ✓ optical ${d.optical_before.datetime.slice(0, 10)} → ${d.optical_after.datetime.slice(0, 10)}` +
+        (d.sar_ready ? ` · SAR orbit ${d.sar_relative_orbit}` : ' · SAR none (optical-only)')
       : ' · ✗ no usable pair in these windows');
   } catch (err) {
     pill.textContent = pillText(b) + ' · preflight failed';

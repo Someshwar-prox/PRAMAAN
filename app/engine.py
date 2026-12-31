@@ -218,6 +218,16 @@ def build_facts(question: str, s2_before: Path, s2_after: Path,
         facts["not_in_facts"].append(
             "cloud-masked (SCL) optical accuracy: input had no SCL band, "
             "so optical areas are unmasked estimates")
+
+    # V3.1 availability matrix from what was actually measured.
+    from app.availability import availability_block
+
+    facts["availability"] = availability_block(
+        optical_ready=facts.get("optical") is not None,
+        sar_ready=bool((facts.get("sar") or {}).get("available")),
+        dem=str((facts.get("terrain") or {}).get("status", "unknown")),
+        vector=str((facts.get("vector") or {}).get("status", "unknown")),
+    )
     return facts, trace
 
 

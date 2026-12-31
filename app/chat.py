@@ -155,10 +155,13 @@ def chat_message(message: str, current_plan: dict | None = None) -> dict:
                      "Tap the right one on the card (or draw the box on the map).")
         elif pf.get("ready"):
             ob, oa = pf["optical_before"], pf["optical_after"]
+            sar_txt = (f"SAR orbit {pf.get('sar_relative_orbit')} ready."
+                       if pf.get("sar_ready") else
+                       "No SAR pair in these windows — fetch will run optical-only (labelled in the answer).")
             reply = (f"Draft ready for {draft['place_label']}: optical "
                      f"{ob['datetime'][:10]} ({ob['cloud_cover_pct']:.0f}% cloud) → "
                      f"{oa['datetime'][:10]} ({oa['cloud_cover_pct']:.0f}%), "
-                     f"SAR orbit {pf.get('sar_relative_orbit')} ready. "
+                     f"{sar_txt} "
                      "Check the card, then fetch & measure.")
         else:
             reply = (f"Draft for {draft['place_label']} is built, but the catalogue "

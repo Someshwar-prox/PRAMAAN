@@ -207,6 +207,11 @@ def preflight(bbox: list[float], before: list[str], after: list[str],
     if area > MAX_AREA_KM2:
         out["reason"] = (f"Box is ~{area} km², above the {MAX_AREA_KM2:.0f} km² fetch cap. "
                          "Shrink the box.")
+        from app.availability import availability_block
+
+        out["availability"] = availability_block(False, False, within_limits=False)
+        out["mode"] = "insufficient"
+        out["fully_ready"] = False
         return out
     before_dt = f"{before[0]}T00:00:00Z/{before[1]}T23:59:59Z"
     after_dt = f"{after[0]}T00:00:00Z/{after[1]}T23:59:59Z"
@@ -231,7 +236,14 @@ def preflight(bbox: list[float], before: list[str], after: list[str],
         out["sar_after_items"] = [i["id"] for i in sa_items]
     except Exception as exc:
         out["sar_reason"] = str(exc)
-    out["ready"] = bool(out["optical_ready"] and out["sar_ready"])
+    from app.availability import availability_block
+
+    out["availability"] = availability_block(
+        out["optical_ready"], out["sar_ready"], within_limits=out["within_limits"])
+    out["mode"] = out["availability"]["mode"]
+    # Fetch can proceed optical-only (Fix 1); "fully_ready" means both sensors.
+    out["ready"] = bool(out["optical_ready"])
+    out["fully_ready"] = bool(out["optical_ready"] and out["sar_ready"])
     return out
 
 
