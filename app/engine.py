@@ -43,6 +43,12 @@ Report them as candidates with their uncertainty, never merged \
 into a single total flood number.
 - NDVI shows vegetation condition change only; it does not by \
 itself explain causes (rainfall, soil, irrigation).
+- facts.likelihood.classes_km2 gives per-pixel evidence classes \
+(confirmed_optical, likely_sar, possible_sar, permanent_water, \
+terrain_excluded, cloud_no_evidence, dry_clear). Quote likely_sar \
+and possible_sar as candidates with those class names, never as \
+measured extent. Mention every facts.likelihood.advisories code \
+in plain words (what is uncertain and why).
 - Village/road/facility names may be mentioned ONLY if they appear \
 in facts.vector (measured OSM intersection). If facts.vector.status \
 is "unavailable" or "not_requested", say those impacts are not \
@@ -166,6 +172,44 @@ def build_facts(question: str, s2_before: Path, s2_after: Path,
         else:
             facts["terrain"] = {"status": "unavailable", "reason": "disabled (PRAMAAN_DEM=off)"}
 
+        # Likelihood classes (V3.3): per-pixel evidence partition.
+        # Reference water from JRC-GSW when reachable; persistent-water
+        # proxy otherwise (labelled). Terrain arrays reused when DEM ok.
+        from app.likelihood import compute_classes
+        from app.terrain import fetch_reference_water_mask, terrain_arrays
+
+        _ref_water, _ref_source = None, "persistent_water_before_scene"
+        if bbox_ll and dem_enabled():
+            try:
+                _ref_water = fetch_reference_water_mask(bbox_ll, s2_before)
+                _ref_source = "jrc-gsw-occurrence>=80"
+            except Exception:  # noqa: BLE001 - proxy fallback, labelled
+                _ref_water = None
+        _high_slope = _relief_high = None
+        if (facts.get("terrain") or {}).get("status") == "ok" and bbox_ll:
+            try:
+                _tarr = terrain_arrays(s2_before, bbox_ll)
+                _high_slope, _relief_high = _tarr["high_slope"], _tarr["relief_high"]
+            except Exception:  # noqa: BLE001 - classes degrade (terrain_excluded=0)
+                _high_slope = _relief_high = None
+        facts["likelihood"] = compute_classes(
+            _opt_masks,
+            _sar_classes if (facts.get("sar") or {}).get("available") else None,
+            _pixel_area_m2,
+            reference_water=_ref_water,
+            high_slope=_high_slope,
+            relief_high=_relief_high,
+            sar_validation=(facts.get("sar") or {}).get("validation_on_clear"),
+            clear_fraction=(facts.get("optical") or {}).get("clear_fraction_both_dates"),
+            reference_source=_ref_source,
+        )
+        trace.append(
+            "Likelihood: confirmed_optical "
+            f"{facts['likelihood']['classes_km2'].get('confirmed_optical')} km2, likely_sar "
+            f"{facts['likelihood']['classes_km2'].get('likely_sar')} km2, possible_sar "
+            f"{facts['likelihood']['classes_km2'].get('possible_sar')} km2 "
+            f"(reference water: {_ref_source})")
+
         # Vector intersection (only when the question asks about settlements/roads)
         import re as _re
 
@@ -246,6 +290,16 @@ def _template_fallback(facts: dict) -> str:
             f"{s['areas_km2']['sar_candidate_under_cloud']} km² "
             f"(candidate only, not measured extent; validation F1 "
             f"{s['validation_on_clear']['f1']}).")
+    lk = facts.get("likelihood") or {}
+    if lk.get("classes_km2"):
+        c = lk["classes_km2"]
+        lines.append(
+            f"- Evidence classes: confirmed optical {c.get('confirmed_optical')} km², "
+            f"likely SAR {c.get('likely_sar')} km², possible SAR {c.get('possible_sar')} km² "
+            f"(permanent water {c.get('permanent_water')} km² and terrain-excluded "
+            f"{c.get('terrain_excluded')} km² are not counted as flood).")
+    for adv in lk.get("advisories", []):
+        lines.append(f"- Advisory ({adv.get('code')}): {adv.get('detail')}")
     if facts.get("missing_capabilities"):
         lines.append("- Not measured: " + "; ".join(facts["missing_capabilities"]) + ".")
     if facts.get("intake", {}).get("missing_scl"):

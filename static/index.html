@@ -271,6 +271,11 @@ const chatInput = document.getElementById('chatInput');
 const chatSendBtn = document.getElementById('chatSend');
 
 // ---- Task 2: ui_actions execution, proof chips, legend ----
+function advisoryText(facts) {
+  const adv = facts?.likelihood?.advisories;
+  if (!adv?.length) return '';
+  return ' · Advisories: ' + adv.map(a => a.code).join(', ');
+}
 function updateLegendF1(f1) {
   const el = document.getElementById('legendF1');
   if (el && f1 !== undefined && f1 !== null) {
@@ -362,7 +367,7 @@ function renderSampleResult(data, questionLabel) {
     attempt();
   });
   const verifier = data.verifier || {};
-  const meta = `Intent: ${data.facts?.intent || '?'} · Verifier: ${verifier.passed ? 'passed' : 'fallback'} (${verifier.checked || 0} numbers) · Source: ${data.answer_source || 'model'}`;
+  const meta = `Intent: ${data.facts?.intent || '?'} · Verifier: ${verifier.passed ? 'passed' : 'fallback'} (${verifier.checked || 0} numbers) · Source: ${data.answer_source || 'model'}${advisoryText(data.facts)}`;
   const el = appendMsg('assistant', escHtml(data.answer || '') + `<p class="meta">${meta}</p>`);
   updateLegendF1(data.facts?.sar?.validation_on_clear?.f1);
   if (data.facts?.vector && window.__pramaanMap?.addVectorLayers) {
@@ -654,7 +659,7 @@ function handleJobResult(result) {
   }
   // Render answer in chat
   const verifier = result.verifier || {};
-  const meta = `Intent: ${result.facts?.intent || '?'} · Verifier: ${verifier.passed ? 'passed' : 'fallback'} (${verifier.checked || 0} numbers) · Source: ${result.answer_source || 'model'}`;
+  const meta = `Intent: ${result.facts?.intent || '?'} · Verifier: ${verifier.passed ? 'passed' : 'fallback'} (${verifier.checked || 0} numbers) · Source: ${result.answer_source || 'model'}${advisoryText(result.facts)}`;
   const el = appendMsg('assistant', escHtml(result.answer || '') + `<p class="meta">${meta}</p>`);
   updateLegendF1(result.facts?.sar?.validation_on_clear?.f1);
   if (result.facts?.vector && window.__pramaanMap?.addVectorLayers) {
@@ -798,7 +803,7 @@ async function runFetch(draft) {
         const q = encodeURIComponent(lastQuestion || 'Where did the floodwater spread?');
         const d = await (await fetch(`/api/fetch/${currentJob}/ask?question=${q}`)).json();
         out.innerHTML = `${escHtml(d.answer || d.detail || '')}` +
-          `<p class="meta">Intent: ${d.facts.intent} · Verifier: ${d.verifier.passed ? 'passed' : 'fallback'} (${d.verifier.checked} numbers)</p>`;
+          `<p class="meta">Intent: ${d.facts.intent} · Verifier: ${d.verifier.passed ? 'passed' : 'fallback'} (${d.verifier.checked} numbers)${advisoryText(d.facts)}</p>`;
         updateLegendF1(d.facts?.sar?.validation_on_clear?.f1);
         if (d.ui_actions) { applyUiActions(d.ui_actions); renderProofChips(out, d.ui_actions); }
       } catch (e) { out.textContent = 'Ask failed: ' + e.message; }
@@ -852,7 +857,7 @@ async function sendChat(overrideText) {
       thinking.remove();
       if (!resp.ok) throw new Error((data.detail && data.detail.explanation) || data.detail || ('Ask failed: ' + resp.status));
       const askEl = appendMsg('assistant', escHtml(data.answer || '') +
-        `<p class="meta">Intent: ${data.facts.intent} · Verifier: ${data.verifier.passed ? 'passed' : 'fallback'} (${data.verifier.checked} numbers)${data.facts?.intake?.missing_scl ? ' · Cloud masking: downgraded (no SCL in input)' : ''}</p>`);
+        `<p class="meta">Intent: ${data.facts.intent} · Verifier: ${data.verifier.passed ? 'passed' : 'fallback'} (${data.verifier.checked} numbers)${data.facts?.intake?.missing_scl ? ' · Cloud masking: downgraded (no SCL in input)' : ''}${advisoryText(data.facts)}</p>`);
       updateLegendF1(data.facts?.sar?.validation_on_clear?.f1);
       if (data.facts?.vector && window.__pramaanMap?.addVectorLayers) {
         window.__pramaanMap.addVectorLayers(data.facts.vector);

@@ -113,6 +113,33 @@ def check_health_and_exports() -> dict:
     return {"check": "health_and_exports", "passed": not failures, "failures": failures}
 
 
+def check_likelihood_classes() -> dict:
+    """V3.3 invariant: evidence classes partition the AOI; legacy numbers intact."""
+    import os
+
+    os.environ.setdefault("PRAMAAN_VECTOR", "off")  # deterministic, no network needed
+    from app.engine import build_facts
+
+    b, a = DATA / "before_20241026.tif", DATA / "after_20241031.tif"
+    sb, sa = DATA / "sar_before_20241020.tif", DATA / "sar_after_20241101.tif"
+    facts, _trace = build_facts("Where did the floodwater spread?", b, a, sb, sa)
+    lk = facts.get("likelihood") or {}
+    failures = []
+    total = lk.get("total_km2_partitioned", 0)
+    aoi = lk.get("aoi_km2", 0)
+    if abs(total - aoi) > 0.5:
+        failures.append(f"classes sum {total} != AOI {aoi}")
+    if facts["optical"]["primary_gain_km2"] != 3.597:
+        failures.append(f"legacy optical gain drifted: {facts['optical']['primary_gain_km2']}")
+    if not (lk.get("classes_km2") or {}).get("confirmed_optical"):
+        failures.append("confirmed_optical class is zero/missing on Valencia")
+    return {"check": "likelihood_classes", "passed": not failures,
+            "metrics": {"classes_km2": lk.get("classes_km2"),
+                        "reference_water_source": lk.get("reference_water_source"),
+                        "advisories": [a.get("code") for a in lk.get("advisories", [])]},
+            "failures": failures}
+
+
 def check_live_sample_ask() -> dict:
     from app.engine import _template_fallback, build_facts
     from app.main import SAMPLE_AFTER, SAMPLE_BEFORE, SAMPLE_SAR_AFTER, SAMPLE_SAR_BEFORE
@@ -139,7 +166,8 @@ def main() -> int:
                     help="also run deterministic live-facts checks (DEM/vector may hit network)")
     args = ap.parse_args()
 
-    checks = [check_valencia, check_verifier_adversarial, check_health_and_exports]
+    checks = [check_valencia, check_verifier_adversarial, check_likelihood_classes,
+              check_health_and_exports]
     if args.live:
         checks.append(check_live_sample_ask)
 
