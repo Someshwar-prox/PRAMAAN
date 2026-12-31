@@ -42,6 +42,7 @@ _STOPWORDS = {
     "me", "what", "happened", "where", "did", "does", "is", "are",
     "cut", "off", "villages", "village", "roads", "road", "please",
     "heavy", "rains", "rain", "heavy rains",
+    "floodwater", "between", "and", "from", "to", "of", "before", "after",
 }
 
 
