@@ -525,13 +525,25 @@ def fetch_masks_preview(job_id: str) -> Response:
         media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
+def _sar_paths(job_dir: Path):
+    """(sar_before, sar_after) Paths if both exist, else (None, None) — optical-only job."""
+    b, a = job_dir / "sar_before.tif", job_dir / "sar_after.tif"
+    return (b, a) if b.exists() and a.exists() else (None, None)
+
+
+_NO_SAR_DETAIL = "SAR not available for this fetch job (optical-only fetch: no same-orbit Sentinel-1 pair in the windows)."
+
+
 @app.get("/api/fetch/{job_id}/fusion")
 def fetch_fusion(job_id: str) -> dict:
     job_dir = _job_dir(job_id)
+    sar_b, sar_a = _sar_paths(job_dir)
+    if sar_b is None:
+        raise HTTPException(status_code=400, detail=_NO_SAR_DETAIL)
     _brick2_gate(job_dir / "optical_before.tif", job_dir / "optical_after.tif",
                  "optical_before.tif", "optical_after.tif")
     result = _fusion_stats(job_dir / "optical_before.tif", job_dir / "optical_after.tif",
-                           job_dir / "sar_before.tif", job_dir / "sar_after.tif")
+                           sar_b, sar_a)
     result["overlay_url"] = f"/api/fetch/{job_id}/fusion/preview"
     return result
 
@@ -539,20 +551,24 @@ def fetch_fusion(job_id: str) -> dict:
 @app.get("/api/fetch/{job_id}/fusion/preview")
 def fetch_fusion_preview(job_id: str) -> Response:
     job_dir = _job_dir(job_id)
+    sar_b, sar_a = _sar_paths(job_dir)
+    if sar_b is None:
+        raise HTTPException(status_code=400, detail=_NO_SAR_DETAIL)
     return Response(
         render_fusion_overlay(job_dir / "optical_before.tif",
                               job_dir / "optical_after.tif",
-                              job_dir / "sar_before.tif", job_dir / "sar_after.tif"),
+                              sar_b, sar_a),
         media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/fetch/{job_id}/ask")
 def fetch_ask(job_id: str, question: str = DEFAULT_QUESTION) -> dict:
     job_dir = _job_dir(job_id)
+    sar_b, sar_a = _sar_paths(job_dir)
     result = _run_ask(question, job_dir / "optical_before.tif",
-                      job_dir / "optical_after.tif",
-                      job_dir / "sar_before.tif", job_dir / "sar_after.tif")
-    result["overlay_url"] = f"/api/fetch/{job_id}/fusion/preview"
+                      job_dir / "optical_after.tif", sar_b, sar_a)
+    result["overlay_url"] = (f"/api/fetch/{job_id}/fusion/preview" if sar_b
+                             else f"/api/fetch/{job_id}/masks/preview")
     return result
 
 

@@ -25,7 +25,9 @@ def _scene_lines(manifest: dict | None, paths: dict) -> list[str]:
         for key in ("optical_before", "optical_after"):
             s = manifest.get(key) or {}
             lines.append(f"{key}: {s.get('id')} at {s.get('datetime')} (cloud {s.get('cloud_cover_pct')}%)")
-        lines.append(f"SAR relative orbit: {manifest.get('sar_relative_orbit')}")
+        lines.append(f"SAR relative orbit: {manifest.get('sar_relative_orbit') or 'unavailable (optical-only fetch)'}")
+        if manifest.get("sar_status"):
+            lines.append(f"SAR status: {manifest.get('sar_status')}")
         for key in ("sar_before_items", "sar_after_items"):
             for item in manifest.get(key) or []:
                 lines.append(f"{key}: {item}")
@@ -120,7 +122,8 @@ def _png_images(paths: dict) -> dict[str, bytes]:
     except Exception:
         pass
     try:
-        if paths.get("sar_before") and paths.get("sar_after"):
+        if (paths.get("sar_before") and paths.get("sar_after")
+                and Path(paths["sar_before"]).exists() and Path(paths["sar_after"]).exists()):
             raw = render_fusion_overlay(
                 Path(paths["optical_before"]), Path(paths["optical_after"]),
                 Path(paths["sar_before"]), Path(paths["sar_after"]))

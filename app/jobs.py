@@ -118,12 +118,19 @@ def _run_pipeline(job_id: str, payload: dict, emit: Callable) -> dict:
 
     s2_before = job_dir / "optical_before.tif"
     s2_after = job_dir / "optical_after.tif"
-    sar_before = job_dir / "sar_before.tif"
-    sar_after = job_dir / "sar_after.tif"
+    # Optical-only fetch (Fix 1): SAR files may legitimately be absent.
+    sar_before = job_dir / "sar_before.tif" if (job_dir / "sar_before.tif").exists() else None
+    sar_after = job_dir / "sar_after.tif" if (job_dir / "sar_after.tif").exists() else None
+    if (sar_before is None) != (sar_after is None):
+        sar_before = sar_after = None
 
     # Node 2: align_sar (performed inside fetch_job; reported as its own node)
-    emit("align_sar", "active", "SAR reprojected onto optical grid during fetch")
-    emit("align_sar", "done", "SAR aligned to optical grid", {"duration_s": 0.0})
+    if sar_before and sar_after:
+        emit("align_sar", "active", "SAR reprojected onto optical grid during fetch")
+        emit("align_sar", "done", "SAR aligned to optical grid", {"duration_s": 0.0})
+    else:
+        emit("align_sar", "done", "SAR unavailable for this AOI/windows — optical-only run",
+             {"sar_available": False})
     _check_cancelled(job_state)
 
     # Node 3: checks
@@ -142,7 +149,8 @@ def _run_pipeline(job_id: str, payload: dict, emit: Callable) -> dict:
 
     # Node 4: measure (deterministic tools via build_facts)
     question = payload.get("question", "Where did the floodwater spread?")
-    emit("measure", "active", "Measuring optical water (NDWI) and SAR candidate…")
+    emit("measure", "active", "Measuring optical water (NDWI)" +
+         (" and SAR candidate…" if sar_before else " (SAR unavailable)…"))
     t0 = time.time()
     facts, trace = build_facts(question, s2_before, s2_after, sar_before, sar_after)
     optical = facts.get("optical") or {}

@@ -215,9 +215,16 @@ def fetch_job(payload: dict, job_dir: Path) -> dict:
         raise ValueError("Catalogue returned no Sentinel-2 scenes for one of the windows.")
     opt_b, opt_a = select_optical_pair(b_items, a_items, max_cloud, bbox)
 
-    sar_b_items = _stac_search("sentinel-1-grd", bbox, before_dt)
-    sar_a_items = _stac_search("sentinel-1-grd", bbox, after_dt)
-    orbit, sar_b, sar_a = select_sar_pair(sar_b_items, sar_a_items)
+    # SAR is an enrichment, not a hard dependency (audit fix 2026-12-31):
+    # optical-only fetch succeeds and is labelled in the manifest.
+    sar_status = "ok"
+    orbit, sar_b, sar_a = None, [], []
+    try:
+        sar_b_items = _stac_search("sentinel-1-grd", bbox, before_dt)
+        sar_a_items = _stac_search("sentinel-1-grd", bbox, after_dt)
+        orbit, sar_b, sar_a = select_sar_pair(sar_b_items, sar_a_items)
+    except Exception as exc:  # noqa: BLE001 - degrade to optical-only, labelled
+        sar_status = f"unavailable: {exc}"
 
     canonical, n_px = _canonical_from_asset(opt_b["assets"]["B04"]["href"], bbox)
     if n_px > MAX_CANONICAL_PIXELS:
@@ -274,8 +281,11 @@ def fetch_job(payload: dict, job_dir: Path) -> dict:
 
     write_optical(opt_b, job_dir / "optical_before.tif")
     write_optical(opt_a, job_dir / "optical_after.tif")
-    write_sar(sar_b, job_dir / "sar_before.tif")
-    write_sar(sar_a, job_dir / "sar_after.tif")
+    files = ["optical_before.tif", "optical_after.tif"]
+    if sar_b and sar_a:
+        write_sar(sar_b, job_dir / "sar_before.tif")
+        write_sar(sar_a, job_dir / "sar_after.tif")
+        files += ["sar_before.tif", "sar_after.tif"]
 
     def scene(item):
         return {"id": item["id"], "datetime": item["properties"].get("datetime"),
@@ -287,13 +297,13 @@ def fetch_job(payload: dict, job_dir: Path) -> dict:
                     "after": [payload["after_start"], payload["after_end"]]},
         "optical_before": scene(opt_b),
         "optical_after": scene(opt_a),
+        "sar_status": sar_status,
         "sar_relative_orbit": orbit,
         "sar_before_items": [i["id"] for i in sar_b],
         "sar_after_items": [i["id"] for i in sar_a],
         "grid": {"width": canonical["shape"][1], "height": canonical["shape"][0],
                  "crs": str(canonical["crs"])},
-        "files": ["optical_before.tif", "optical_after.tif",
-                  "sar_before.tif", "sar_after.tif"],
+        "files": files,
     }
     (job_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
     return manifest
