@@ -176,6 +176,7 @@ def _run_pipeline(job_id: str, payload: dict, emit: Callable) -> dict:
     except RuntimeError as exc:
         emit("answer", "error", f"Answer generation failed: {exc}")
         raise
+    _check_cancelled(job_state)  # cancel during the long LLM call still wins
     emit("answer", "done", "Answer ready", {
         "duration_s": round(time.time() - t0, 2),
         "verifier_passed": result.get("verifier", {}).get("passed"),
@@ -198,6 +199,14 @@ def submit_job(payload: dict) -> str:
             f"AOI area {aoi_area:.1f} km2 exceeds cap of {MAX_AOI_AREA_KM2} km2. Shrink the box."
         )
 
+    # Bound registry growth (stress finding): evict stale/capped finished jobs on submit.
+    cleanup_old_jobs(max_age_seconds=3600)
+    finished = sorted(
+        (js for js in _job_registry.values() if js.status in ("done", "error", "cancelled")),
+        key=lambda js: js.created_at)
+    for stale in finished[: max(0, len(finished) - 200)]:
+        del _job_registry[stale.job_id]
+
     job_id = uuid.uuid4().hex
     job_state = JobState(job_id=job_id)
     _job_registry[job_id] = job_state
@@ -207,6 +216,8 @@ def submit_job(payload: dict) -> str:
         emit = make_emit_callback(job_state)
         try:
             result = _run_pipeline(job_id, payload, emit)
+            if job_state.cancelled:
+                raise RuntimeError("Job cancelled")
             job_state.result = result
             job_state.status = "done"
             job_state.push_event("complete", {"job_id": job_id, "result": result})

@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -32,6 +33,23 @@ DEFAULT_SLOPE_THRESHOLD_DEG = 15.0
 
 def dem_enabled() -> bool:
     return os.environ.get("PRAMAAN_DEM", "on").strip().lower() not in ("off", "0", "false")
+
+
+def _save_npy_atomic(path: Path, arr: np.ndarray) -> None:
+    """Atomic cache write (tmp + os.replace): concurrent readers never
+    see a partial .npy (stress-loop finding, 2026-12-31)."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp.npy")
+    with open(tmp, "wb") as fh:
+        np.save(fh, arr)
+    os.replace(tmp, path)
+
+
+def _load_npy_cache(path: Path):
+    """Cached array or None on any read failure (treated as a miss)."""
+    try:
+        return np.load(path)
+    except Exception:  # noqa: BLE001 - corrupt/partial cache = miss, recompute
+        return None
 
 
 def slope_degrees(elevation: np.ndarray, res_x_m: float, res_y_m: float) -> np.ndarray:
@@ -57,7 +75,9 @@ def fetch_dem_elevation(bbox_lonlat: list[float], optical_path: Path) -> np.ndar
     DEM_CACHE.mkdir(parents=True, exist_ok=True)
     cache_file = DEM_CACHE / f"{key}.npy"
     if cache_file.exists():
-        return np.load(cache_file)
+        cached = _load_npy_cache(cache_file)
+        if cached is not None:
+            return cached
 
     center_lon = (bbox_lonlat[0] + bbox_lonlat[2]) / 2
     center_lat = (bbox_lonlat[1] + bbox_lonlat[3]) / 2
@@ -75,7 +95,7 @@ def fetch_dem_elevation(bbox_lonlat: list[float], optical_path: Path) -> np.ndar
         reproject(source=rasterio.band(src, 1), destination=elevation,
                   dst_transform=dst_transform, dst_crs=dst_crs, dst_nodata=0,
                   resampling=Resampling.bilinear)
-    np.save(cache_file, elevation)
+    _save_npy_atomic(cache_file, elevation)
     return elevation
 
 
@@ -103,7 +123,9 @@ def fetch_reference_water_mask(bbox_lonlat: list[float], optical_path: Path,
     DEM_CACHE.mkdir(parents=True, exist_ok=True)
     cache_file = DEM_CACHE / f"refwater-{key}.npy"
     if cache_file.exists():
-        return np.load(cache_file)
+        cached = _load_npy_cache(cache_file)
+        if cached is not None:
+            return cached
 
     items = _stac_search("jrc-gsw", bbox_lonlat, "2000-01-01T00:00:00Z/2100-01-01T00:00:00Z", limit=10)
     if not items:
@@ -115,7 +137,7 @@ def fetch_reference_water_mask(bbox_lonlat: list[float], optical_path: Path,
                   dst_transform=dst_transform, dst_crs=dst_crs, dst_nodata=0,
                   resampling=Resampling.nearest)
     mask = occurrence_to_mask(occ, threshold_pct)
-    np.save(cache_file, mask)
+    _save_npy_atomic(cache_file, mask)
     return mask
 
 

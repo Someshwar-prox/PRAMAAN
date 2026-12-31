@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import os
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -63,7 +64,10 @@ def overpass_query(bbox: list[float], timeout: int = TIMEOUT_S) -> dict:
     key = hashlib.sha1(json.dumps([round(v, 6) for v in bbox]).encode()).hexdigest()[:16]
     cache_file = VECTOR_CACHE / f"{key}.json"
     if cache_file.exists():
-        return json.loads(cache_file.read_text())
+        try:
+            return json.loads(cache_file.read_text())
+        except Exception:  # noqa: BLE001 - corrupt/partial cache = miss, re-query
+            pass
 
     south, west, north, east = bbox[1], bbox[0], bbox[3], bbox[2]
     q = f"""[out:json][timeout:{timeout}];
@@ -79,7 +83,10 @@ out geom;"""
                                  headers={"User-Agent": "Pramaan/0.1 (satellite evidence demo)"})
     with urllib.request.urlopen(req, timeout=timeout + 10) as r:
         payload = json.loads(r.read().decode())
-    cache_file.write_text(json.dumps(payload))
+    # Atomic write: concurrent readers never see a partial JSON cache.
+    tmp = cache_file.with_name(f"{cache_file.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(payload))
+    os.replace(tmp, cache_file)
     return payload
 
 
