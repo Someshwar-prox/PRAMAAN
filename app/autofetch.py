@@ -144,6 +144,65 @@ def select_sar_pair(before_items: list[dict], after_items: list[dict]) -> tuple[
     return best[1], best[2], best[3]
 
 
+def _temporal_median(arrays: list[np.ndarray], zero_is_nodata: bool = False) -> np.ndarray:
+    """Per-pixel temporal median across scene stacks (Fix 2).
+
+    Single-scene stacks pass through unchanged. SAR stacks treat 0 as
+    nodata (uncovered swath edges) via nanmedian.
+    """
+    if len(arrays) == 1:
+        return arrays[0]
+    import warnings
+
+    stack = np.stack(arrays).astype(np.float32)
+    if zero_is_nodata:
+        stack = np.where(stack > 0, stack, np.nan)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", category=RuntimeWarning)
+            med = np.nanmedian(stack, axis=0)
+        return np.nan_to_num(med)
+    return np.median(stack, axis=0)
+
+
+def select_optical_stack(items: list[dict], chosen: dict, max_cloud: float,
+                         bbox: list[float], max_n: int = 3, window_days: int = 5) -> list[dict]:
+    """Same-tile scenes near the chosen scene date for median compositing."""
+    tile = _tile_of(chosen["id"])
+    chosen_dt = _parse_dt(chosen["properties"]["datetime"])
+    cands = []
+    for it in items:
+        if _tile_of(it["id"]) != tile or _cloud(it) > max_cloud:
+            continue
+        if _coverage(it, bbox) < 0.8:
+            continue
+        diff = abs((_parse_dt(it["properties"]["datetime"]) - chosen_dt).days)
+        if diff <= window_days:
+            cands.append((diff, _cloud(it), it))
+    cands.sort(key=lambda x: (x[0], x[1]))
+    stack = [c[2] for c in cands[:max_n]]
+    return stack or [chosen]
+
+
+def select_sar_stack(items: list[dict], chosen_items: list[dict], orbit: int,
+                     max_passes: int = 3, window_days: int = 6) -> list[dict]:
+    """Same-orbit passes near the chosen pass date(s) for median compositing."""
+    if not chosen_items:
+        return []
+    ref_date = _parse_dt(chosen_items[0]["properties"]["datetime"]).date()
+    by_date: dict = {}
+    for it in items:
+        if it["properties"].get("sat:relative_orbit") != orbit:
+            continue
+        d = _parse_dt(it["properties"]["datetime"]).date()
+        if abs((d - ref_date).days) <= window_days:
+            by_date.setdefault(d, []).append(it)
+    dates = sorted(by_date, key=lambda d: abs((d - ref_date).days))[:max_passes]
+    out: list[dict] = []
+    for d in sorted(dates):
+        out.extend(by_date[d])
+    return out or list(chosen_items)
+
+
 def _item(collection: str, item_id: str) -> dict:
     body = json.dumps({"collections": [collection], "ids": [item_id]}).encode()
     req = urllib.request.Request(
@@ -219,12 +278,20 @@ def fetch_job(payload: dict, job_dir: Path) -> dict:
     # optical-only fetch succeeds and is labelled in the manifest.
     sar_status = "ok"
     orbit, sar_b, sar_a = None, [], []
+    sar_b_items, sar_a_items = [], []
     try:
         sar_b_items = _stac_search("sentinel-1-grd", bbox, before_dt)
         sar_a_items = _stac_search("sentinel-1-grd", bbox, after_dt)
         orbit, sar_b, sar_a = select_sar_pair(sar_b_items, sar_a_items)
     except Exception as exc:  # noqa: BLE001 - degrade to optical-only, labelled
         sar_status = f"unavailable: {exc}"
+
+    # Temporal median stacks (Fix 2): up to 3 near-date scenes/passes per
+    # side, median-composited before writing (Copernicus openEO pattern).
+    opt_stack_b = select_optical_stack(b_items, opt_b, max_cloud, bbox)
+    opt_stack_a = select_optical_stack(a_items, opt_a, max_cloud, bbox)
+    sar_stack_b = select_sar_stack(sar_b_items, sar_b, orbit) if sar_b else []
+    sar_stack_a = select_sar_stack(sar_a_items, sar_a, orbit) if sar_a else []
 
     canonical, n_px = _canonical_from_asset(opt_b["assets"]["B04"]["href"], bbox)
     if n_px > MAX_CANONICAL_PIXELS:
@@ -237,12 +304,14 @@ def fetch_job(payload: dict, job_dir: Path) -> dict:
                "width": canonical["shape"][1], "transform": canonical["transform"],
                "crs": canonical["crs"], "compress": "deflate"}
 
-    def write_optical(item: dict, dest: Path) -> None:
+    def write_optical(items: list[dict], chosen: dict, dest: Path) -> None:
         bands = []
         for key in ("B04", "B03", "B02", "B08"):
-            bands.append(_read_to_canonical(item["assets"][key]["href"], canonical, bbox,
-                                            Resampling.nearest))
-        bands.append(_read_to_canonical(item["assets"]["SCL"]["href"], canonical, bbox,
+            per_scene = [_read_to_canonical(it["assets"][key]["href"], canonical, bbox,
+                                            Resampling.nearest) for it in items]
+            bands.append(_temporal_median(per_scene).astype(np.uint16))
+        # SCL codes are categorical: chosen scene's SCL is the cloud reference.
+        bands.append(_read_to_canonical(chosen["assets"]["SCL"]["href"], canonical, bbox,
                                          Resampling.nearest))
         with rasterio.open(dest, "w", count=5, dtype="uint16", **profile) as out:
             for i, arr in enumerate(bands, start=1):
@@ -265,26 +334,35 @@ def fetch_job(payload: dict, job_dir: Path) -> dict:
 
     def write_sar(items: list[dict], dest: Path) -> None:
         out_bands = []
+        # Group slice items by pass date, merge slices per pass, then
+        # temporal-median across passes (0 = nodata outside swath).
+        passes: dict[str, list[dict]] = {}
+        for it in items:
+            passes.setdefault(it["properties"]["datetime"][:10], []).append(it)
         for pol in ("vv", "vh"):
-            merged = None
-            for it in items:
-                arr = _reproject_slice(it["assets"][pol]["href"])
-                if merged is None:
-                    merged = arr
-                else:
-                    take = arr > 0
-                    merged[take] = arr[take]
-            out_bands.append(np.clip(np.nan_to_num(merged), 0, 65535).astype(np.uint16))
+            pass_arrays = []
+            for pass_items in passes.values():
+                merged = None
+                for it in pass_items:
+                    arr = _reproject_slice(it["assets"][pol]["href"])
+                    if merged is None:
+                        merged = arr
+                    else:
+                        take = arr > 0
+                        merged[take] = arr[take]
+                pass_arrays.append(merged)
+            med = _temporal_median(pass_arrays, zero_is_nodata=True)
+            out_bands.append(np.clip(np.nan_to_num(med), 0, 65535).astype(np.uint16))
         with rasterio.open(dest, "w", count=2, dtype="uint16", **profile) as out:
             for i, arr in enumerate(out_bands, start=1):
                 out.write(arr, i)
 
-    write_optical(opt_b, job_dir / "optical_before.tif")
-    write_optical(opt_a, job_dir / "optical_after.tif")
+    write_optical(opt_stack_b, opt_b, job_dir / "optical_before.tif")
+    write_optical(opt_stack_a, opt_a, job_dir / "optical_after.tif")
     files = ["optical_before.tif", "optical_after.tif"]
-    if sar_b and sar_a:
-        write_sar(sar_b, job_dir / "sar_before.tif")
-        write_sar(sar_a, job_dir / "sar_after.tif")
+    if sar_stack_b and sar_stack_a:
+        write_sar(sar_stack_b, job_dir / "sar_before.tif")
+        write_sar(sar_stack_a, job_dir / "sar_after.tif")
         files += ["sar_before.tif", "sar_after.tif"]
 
     def scene(item):
@@ -297,10 +375,19 @@ def fetch_job(payload: dict, job_dir: Path) -> dict:
                     "after": [payload["after_start"], payload["after_end"]]},
         "optical_before": scene(opt_b),
         "optical_after": scene(opt_a),
+        "compositing": {
+            "method": "temporal_median",
+            "optical_before_scenes": [i["id"] for i in opt_stack_b],
+            "optical_after_scenes": [i["id"] for i in opt_stack_a],
+            "sar_before_passes": sorted({i["properties"]["datetime"][:10] for i in sar_stack_b}),
+            "sar_after_passes": sorted({i["properties"]["datetime"][:10] for i in sar_stack_a}),
+            "note": "Spectral bands median-composited across near-date scenes; "
+                    "SCL cloud reference taken from the chosen tightest-bracket scene.",
+        },
         "sar_status": sar_status,
         "sar_relative_orbit": orbit,
-        "sar_before_items": [i["id"] for i in sar_b],
-        "sar_after_items": [i["id"] for i in sar_a],
+        "sar_before_items": [i["id"] for i in sar_stack_b],
+        "sar_after_items": [i["id"] for i in sar_stack_a],
         "grid": {"width": canonical["shape"][1], "height": canonical["shape"][0],
                  "crs": str(canonical["crs"])},
         "files": files,
