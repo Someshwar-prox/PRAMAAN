@@ -12,6 +12,12 @@ Partition precedence (disjoint, sums to the AOI):
 Advisories flag scene-level trust problems instead of hiding them.
 Legacy headline numbers (optical gain, SAR candidate) are untouched;
 classes are additional, auditable facts.
+
+Coherence detector (V3.4 spike, 2026-12-31): NO-GO for now.
+Planetary Computer Sentinel-1 RTC/GRD carry intensity only (vv/vh);
+interferometric coherence needs SLC phase + precise co-registration,
+which this stack does not have. Deferred until an SLC source and
+co-registration budget exist — labelled unavailable, never faked.
 """
 
 from __future__ import annotations
