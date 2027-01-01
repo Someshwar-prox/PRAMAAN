@@ -67,7 +67,8 @@
   /* P0-1: when the pipeline bar is shown it owns the top-center slot;
      the AOI pill moves below it instead of hiding underneath. */
   main.canvas-wrap.pipeline-on #aoiPill { top: 64px; }
-  .layer-card { position: absolute; right: 0.7rem; top: 0.7rem; z-index: 4;
+  /* Below the Export button (top:3.4rem) so the two never overlap (P0-2). */
+  .layer-card { position: absolute; right: 0.7rem; top: 5.6rem; z-index: 4;
     background: rgba(16,18,20,0.95); border: 1px solid var(--line); border-radius: 6px;
     padding: 0.7rem 0.85rem; font-size: 0.85rem; display: grid; gap: 0.35rem; min-width: 200px; }
   .layer-card[hidden] { display: none; }
