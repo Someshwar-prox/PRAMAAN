@@ -1024,31 +1024,6 @@ function enableGlobe() {
     map.getContainer()?.classList.add('globe-ready');
   } catch (e) { /* not loaded yet — styledata/load retry will reveal */ }
 }
-function applyGlobeStyle() {
-  // Legible landmass + thin atmosphere rim on the dark globe (captain-approved
-  // direction). Applied before the canvas is revealed, so no visible repaint.
-  // Layer-id based with try/catch: the CARTO raster fallback simply no-ops.
-  try {
-    map.setSky({'atmosphere-blend': 0.85, 'horizon-color': '#3d4654',
-                'fog-color': '#14181e', 'sky-color': '#05070a', 'horizon-fog-blend': 0.5});
-  } catch (e) { /* sky unsupported in this style */ }
-  try {
-    for (const l of map.getStyle().layers) {
-      try {
-        // Country-name clutter at landing zoom kills the orbital look:
-        // show country labels only from zoom 3 up (external-review fix).
-        if (l.type === 'symbol' && l.id.startsWith('place_country_')) {
-          map.setLayerZoomRange(l.id, 3, l.maxzoom ?? 24);
-        }
-        if (l.type === 'background') map.setPaintProperty(l.id, 'background-color', '#252a31');
-        else if (l.type === 'fill' && l.id === 'water') map.setPaintProperty(l.id, 'fill-color', '#10151c');
-        else if (l.type === 'fill' && /^(landcover|landuse)_/.test(l.id)) {
-          map.setPaintProperty(l.id, 'fill-color', '#2e343d');
-        }
-      } catch (e) { /* individual layer paint mismatch */ }
-    }
-  } catch (e) { /* style not ready */ }
-}
 function toFlat() {
   stopRotation();
   try { if (map) map.setProjection({type: 'mercator'}); } catch (e) { /* already flat */ }
@@ -1117,8 +1092,8 @@ try {
     attributionControl: {compact: true},
   });
   map.addControl(new maplibregl.NavigationControl({showCompass: false}), 'bottom-right');
-  // Reveal as soon as the style is in, restyled first (no visible repaint).
-  map.once('styledata', () => { applyGlobeStyle(); enableGlobe(); });
+  // Reveal as soon as the style is in (before tile load completes).
+  map.once('styledata', () => enableGlobe());
   let fellBack = false;
   map.on('error', () => {
     if (fellBack) return;
@@ -1148,7 +1123,6 @@ try {
         paint: {'line-color': '#e69f00', 'line-width': 2}});
     }
     aoiReady = true;
-    applyGlobeStyle();
     enableGlobe();
     drawAoi(false);
     startRotation();
