@@ -93,6 +93,7 @@
     padding: 0.2rem 0.35rem; border-radius: 4px; cursor: pointer;
     transition: background 0.15s, transform 0.1s; position: relative; }
   .pipe-node:hover { background: rgba(230,159,0,0.12); }
+  .pipe-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .pipe-node[disabled] { opacity: 0.45; cursor: not-allowed; }
   .pipe-node .dot { width: 10px; height: 10px; border-radius: 50%;
     background: var(--line-strong); border: 2px solid var(--ink-0);
@@ -522,8 +523,14 @@ function renderPipelineBar(jobId) {
       conn.dataset.for = node.id;
       bar.appendChild(conn);
     }
-    bar.appendChild(el);
+    el.setAttribute('tabindex', '0');
+    el.setAttribute('role', 'button');
+    el.setAttribute('aria-label', `${node.label} stage details`);
     el.addEventListener('click', () => openInspector(node.id));
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { openInspector(node.id); e.preventDefault(); }
+    });
+    bar.appendChild(el);
   });
   const cancelBtn = document.createElement('button');
   cancelBtn.type = 'button';
