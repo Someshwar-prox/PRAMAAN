@@ -9,6 +9,12 @@ def test_asheville_sentence_phrase_clean():
     assert _place_phrase(text, None) == "Asheville North Carolina"
 
 
+def test_urgent_meena_phrase_extracts_place():
+    text = ("URGENT: flood water entered near the hospital in Rampur, "
+            "people are trapped on rooftops near the river, tell me affected villages NOW")
+    assert _place_phrase(text, None) == "Rampur"
+
+
 def test_geocode_ranks_exact_city_first(monkeypatch):
     import app.plan as plan
 

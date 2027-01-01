@@ -45,6 +45,11 @@ _STOPWORDS = {
     "floodwater", "between", "and", "from", "to", "of", "before", "after",
     # Common Hinglish question words (manual-test flaw: garbled geocode queries)
     "mein", "ki", "ka", "ke", "hai", "kya", "taaza", "khabar", "batao", "hua",
+    # Crisis/urgency vocabulary (persona test: Meena's urgent message must
+    # still extract her place instead of failing geocode on every noun)
+    "urgent", "emergency", "entered", "trapped", "people", "affected", "now",
+    "immediately", "rooftops", "rooftop", "roof", "rescue", "hospital",
+    "hospitals", "stranded", "drowning", "help", "please", "tell", "river",
 }
 
 
