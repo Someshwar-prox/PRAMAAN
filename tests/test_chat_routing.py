@@ -22,6 +22,7 @@ def test_general_prompt_enforces_brevity(monkeypatch):
     chat.chat_message("What is the capital of France?")
     assert "ONE short sentence" in captured["system"]
     assert "Never pad" in captured["system"]
+    assert "As an AI" in captured["system"]  # banned-filler rule present
 
 
 def test_definitional_ndwi_question_goes_general(monkeypatch):
@@ -47,6 +48,24 @@ def test_measurement_intent_still_routes_to_plan(monkeypatch):
     monkeypatch.setattr(chat, "resolve_plan", fake_resolve)
     out = chat.chat_message("What is the flood extent in Rampur?")
     assert out["mode"] == "plan"
+
+
+def test_random_questions_go_general_not_template(monkeypatch):
+    # Live-battery regression: these all hit needs_place before the fix.
+    def fake_chat(messages, cfg):
+        return "828 metres.", {}, 0.1
+
+    monkeypatch.setattr(chat, "provider_configs", lambda: [{"provider": "t", "model": "m"}])
+    monkeypatch.setattr(chat, "chat_completion", fake_chat)
+    for q in ("How tall is the Burj Khalifa?", "Why is the sky blue?",
+              "Tell me a joke", "Are you conscious?", "you are a useless bot"):
+        out = chat.chat_message(q)
+        assert out["mode"] == "general", (q, out)
+
+
+def test_generic_project_phrase_still_needs_place():
+    out = chat.chat_message("flood damage")
+    assert out["mode"] == "needs_place"
 
 
 def test_thanks_is_general(monkeypatch):

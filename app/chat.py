@@ -63,6 +63,14 @@ steps. Never pad with history, culture, examples or offers the user \
 did not ask for. Do not pitch Pramaan unless the user asks about \
 measuring a place or using the tool. End cleanly after answering.
 
+STYLE (strict): never begin with filler like "As an AI", "Certainly", \
+"Sure!", or "It's important to note". Never restate the user's \
+question. No closing offers ("Let me know if you need anything \
+else") unless it is a concrete next step. If the user asks for an \
+exact word/line count, obey it exactly. If a word is ambiguous \
+(Java, flood as verb/noun), answer the most common meaning in one \
+sentence and name the other in a few words — do not dump both.
+
 Hard rule: do NOT invent measurements about any specific place \
 or date (no invented km2 figures, place-specific claims, or events). \
 If the user asks to measure a real place, say in one sentence that a \
@@ -129,8 +137,14 @@ def chat_message(message: str, current_plan: dict | None = None) -> dict:
     has_project_terms = bool(PROJECT_TERMS.search(text))
     has_place_signal = bool(COORD_RE.search(text) or PIN_RE.search(text))
 
+    # Routing architecture (manual-test fix 2026-12-31): project path only
+    # when project terms/place signals/follow-ups are present. Everything
+    # else — how tall, why, who won, jokes, trolls — goes to the general
+    # guide instead of the robotic needs_place template. The old
+    # pattern-list gate failed 7/12 random prompts in live testing.
     if ((_is_general(text) and not has_project_terms)
-            or (_is_definitional(text) and not has_place_signal)):
+            or (_is_definitional(text) and not has_place_signal)
+            or (not has_project_terms and not has_place_signal)):
         configs = provider_configs()
         if not configs:
             return {"mode": "general",
