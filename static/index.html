@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <title>Pramaan — satellite evidence, measured</title>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.23.1/dist/maplibre-gl.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap">
 <style>
   :root {
     --ink-0: #101214; --ink-1: #17191c; --ink-2: #1e2124;
@@ -26,7 +28,8 @@
     box-shadow: 0 18px 50px rgba(0,0,0,0.55), 0 2px 10px rgba(0,0,0,0.4); }
   .chat-toprow { display: flex; align-items: center; gap: 0.55rem; padding: 0.7rem 0.8rem 0; flex: none; }
   .chat-toprow .panel-expand { margin-left: auto; }
-  .brand-title { font-weight: 700; font-size: 0.98rem; letter-spacing: 0.02em; color: var(--text); }
+  .brand-title { font-family: "Space Grotesk", system-ui, sans-serif; font-weight: 700; font-size: 1.02rem; letter-spacing: 0.03em; color: var(--text); }
+  .layer-card > strong, .inspector-popover .title { font-family: "Space Grotesk", system-ui, sans-serif; letter-spacing: 0.02em; }
   .panel-pill { display: flex; gap: 4px; align-items: center; background: var(--text); border: 0;
     border-radius: 999px; padding: 0.35rem 0.6rem; min-height: 0; cursor: pointer; }
   .panel-pill span { width: 5px; height: 5px; border-radius: 50%; background: #17191c; display: block; }
