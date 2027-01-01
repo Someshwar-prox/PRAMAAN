@@ -56,8 +56,11 @@ measured in this run. Terrain slope-filtered figures in \
 facts.terrain are alongside the raw metrics, never instead of them.
 - If the FACTS do not contain something the user asks for, say \
 clearly that it is not measured in the provided facts.
-- Structure: (1) short answer, (2) bullet list of evidence with \
-the numbers, (3) limits/what is not known."""
+- Be concise: every sentence must earn its place. Structure: \
+(1) short answer in 1-2 sentences, (2) at most 5 evidence bullets \
+with the key numbers only, (3) limits in at most 2 short lines. \
+Plain words a non-expert can understand; no repetition of the \
+same figure in multiple bullets."""
 
 
 def build_facts(question: str, s2_before: Path, s2_after: Path,

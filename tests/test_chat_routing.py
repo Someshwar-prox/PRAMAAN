@@ -10,6 +10,20 @@ def _fake_general(monkeypatch):
                         lambda msgs, cfg: ("NDWI is a water index comparing green and NIR bands.", {}, 0.1))
 
 
+def test_general_prompt_enforces_brevity(monkeypatch):
+    captured = {}
+
+    def fake_chat(messages, cfg):
+        captured["system"] = messages[0]["content"]
+        return "Paris.", {}, 0.1
+
+    monkeypatch.setattr(chat, "provider_configs", lambda: [{"provider": "t", "model": "m"}])
+    monkeypatch.setattr(chat, "chat_completion", fake_chat)
+    chat.chat_message("What is the capital of France?")
+    assert "ONE short sentence" in captured["system"]
+    assert "Never pad" in captured["system"]
+
+
 def test_definitional_ndwi_question_goes_general(monkeypatch):
     _fake_general(monkeypatch)
     out = chat.chat_message("What is NDWI and how does it detect water?")
