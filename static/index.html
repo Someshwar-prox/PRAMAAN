@@ -21,7 +21,9 @@
   .layout.chat-collapsed aside.rail { visibility: hidden; }
   .chat-card { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
     border: 1px solid var(--line); border-radius: 18px; overflow: hidden; background: #1a1c1e; }
-  .chat-toprow { display: flex; justify-content: space-between; align-items: center; padding: 0.7rem 0.8rem 0; flex: none; }
+  .chat-toprow { display: flex; align-items: center; gap: 0.55rem; padding: 0.7rem 0.8rem 0; flex: none; }
+  .chat-toprow .panel-expand { margin-left: auto; }
+  .brand-title { font-weight: 700; font-size: 0.98rem; letter-spacing: 0.02em; color: var(--text); }
   .panel-pill { display: flex; gap: 4px; align-items: center; background: var(--text); border: 0;
     border-radius: 999px; padding: 0.35rem 0.6rem; min-height: 0; cursor: pointer; }
   .panel-pill span { width: 5px; height: 5px; border-radius: 50%; background: #17191c; display: block; }
@@ -155,7 +157,7 @@
   .proof-chip { margin: 0.35rem 0.3rem 0 0; min-height: 0; padding: 0.3rem 0.6rem;
     font-size: 0.8rem; background: transparent; color: var(--text); border-color: var(--line-strong); }
   .preset-row { display: flex; flex-wrap: wrap; gap: 0.25rem; padding: 0 0.8rem 0.4rem; flex: none; }
-  .export-wrap { position: absolute; right: 0.7rem; top: 3.4rem; z-index: 6; }
+  .export-wrap { position: absolute; right: 0.7rem; top: 3.4rem; z-index: 6; display: flex; gap: 0.4rem; align-items: flex-start; }
   .export-btn { background: rgba(16,18,20,0.94); color: var(--text); border: 1px solid var(--line-strong);
     border-radius: 4px; padding: 0.35rem 0.7rem; font-size: 0.85rem; min-height: 0; }
   .export-menu { position: absolute; right: 0; top: calc(100% + 4px); background: var(--ink-1);
@@ -164,8 +166,8 @@
   .export-menu[hidden] { display: none; }
   .export-menu a { color: var(--text); text-decoration: none; padding: 0.4rem 0.55rem; border-radius: 4px; font-size: 0.85rem; }
   .export-menu a:hover, .export-menu a:focus-visible { background: rgba(230,159,0,0.15); }
-  .share-btn { background: transparent; border: 1px solid var(--line-strong); color: var(--text-2);
-    min-height: 0; padding: 0.3rem 0.6rem; font-size: 0.8rem; font-weight: 400; }
+  .share-btn { background: rgba(16,18,20,0.94); border: 1px solid var(--line-strong); color: var(--text);
+    border-radius: 4px; min-height: 0; padding: 0.35rem 0.7rem; font-size: 0.85rem; font-weight: 400; }
   @media (max-width: 768px) {
     .layout, .layout.chat-collapsed { grid-template-columns: 1fr; grid-template-rows: 44vh 1fr; height: 100dvh; }
     main.canvas-wrap { grid-row: 1; min-height: 44vh; }
@@ -205,7 +207,7 @@
   <section class="chat-card" aria-label="Chat panel">
     <div class="chat-toprow">
       <button type="button" id="panelToggle" class="panel-pill" aria-label="Collapse chat panel" aria-expanded="true"><span></span><span></span></button>
-      <button type="button" id="shareBtn" class="share-btn" aria-label="Copy share link for this view">Share</button>
+      <span class="brand-title">Pramaan</span>
       <button type="button" id="panelExpand" class="panel-expand" aria-label="Expand map fullscreen">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
       </button>
@@ -216,9 +218,9 @@
       <button type="button" class="secondary suggest-chip preset-btn" data-preset="ndvi">Vegetation change (NDVI)</button>
     </div>
     <div id="chatThread" aria-live="polite">
-      <div class="chat-msg assistant meta">
+      <div class="chat-msg assistant meta" style="text-align:left">
         Ask about any place — for example:
-        <div style="margin-top:0.4rem">
+        <div style="margin-top:0.4rem; display:flex; flex-direction:column; align-items:flex-start; gap:0.3rem">
           <button type="button" class="secondary suggest-chip welcome-example">Flood near Asheville, North Carolina between 2024-09-25 and 2024-09-28</button>
           <button type="button" class="secondary suggest-chip welcome-example">What is NDWI?</button>
         </div>
@@ -266,6 +268,7 @@
   <div id="aoiPill" class="map-pill" hidden></div>
   <button type="button" id="globeBtn" class="map-globe-btn" aria-label="Return to globe view">Globe</button>
   <div class="export-wrap">
+    <button type="button" id="shareBtn" class="share-btn" aria-label="Copy share link for this view">Share</button>
     <button type="button" id="exportBtn" class="export-btn" aria-haspopup="true" aria-expanded="false">Export</button>
     <div id="exportMenu" class="export-menu" hidden aria-label="Export formats">
       <a id="exportPdf" href="#" download>PDF audit report</a>
