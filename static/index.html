@@ -116,7 +116,8 @@
   /* Task 2: swipe slider, legend, autocomplete, proof chips, mobile drawer */
   #mapAfter { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
   #mapAfter[hidden] { display: none; }
-  #map { z-index: 0; }
+  #map { z-index: 0; opacity: 0; transition: opacity 0.35s ease-in; }
+  #map.globe-ready { opacity: 1; }
   .swipe-handle { position: absolute; top: 0; bottom: 0; width: 44px; margin-left: -22px;
     z-index: 5; cursor: ew-resize; display: flex; align-items: center; justify-content: center;
     touch-action: none; }
@@ -989,7 +990,13 @@ function startRotation() {
 }
 function enableGlobe() {
   stopRotation();
-  try { if (map) map.setProjection({type: 'globe'}); } catch (e) { /* flat remains */ }
+  try {
+    if (!map) return;
+    if (map.getProjection?.()?.type !== 'globe') map.setProjection({type: 'globe'});
+    // Reveal only once globe is active: before this the canvas stays
+    // hidden, so no flat-projection frame is ever painted (flash fix).
+    map.getContainer()?.classList.add('globe-ready');
+  } catch (e) { /* not loaded yet — styledata/load retry will reveal */ }
 }
 function toFlat() {
   stopRotation();
@@ -1059,6 +1066,8 @@ try {
     attributionControl: {compact: true},
   });
   map.addControl(new maplibregl.NavigationControl({showCompass: false}), 'bottom-right');
+  // Reveal as soon as the style is in (before tile load completes).
+  map.once('styledata', () => enableGlobe());
   let fellBack = false;
   map.on('error', () => {
     if (fellBack) return;
