@@ -36,7 +36,9 @@
   .panel-expand { background: transparent; border: 0; color: var(--text-2); min-height: 0; padding: 0.3rem; cursor: pointer; }
   #chatThread { flex: 1; min-height: 0; overflow-y: auto; display: grid; gap: 0.45rem; align-content: start; padding: 0.8rem; }
   .chat-time { font-size: 0.72rem; color: var(--text-3); text-align: right; margin: 0.2rem 0.1rem 0; }
-  .chat-msg { line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .chat-msg { line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; animation: msgIn 0.18s ease-out; }
+  @keyframes msgIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+  .inspector-popover { animation: msgIn 0.15s ease-out; }
   .chat-msg.user { justify-self: end; max-width: 82%; background: #2a2c2e; border-radius: 12px; padding: 0.45rem 0.7rem; }
   .chat-msg.assistant { padding: 0.15rem 0.1rem; }
   .chat-msg .panel { margin-top: 0.5rem; border: 1px solid var(--line); border-radius: 4px;
