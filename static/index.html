@@ -205,7 +205,16 @@
       <button type="button" class="secondary suggest-chip preset-btn" data-preset="assam">Assam flood (STAC)</button>
       <button type="button" class="secondary suggest-chip preset-btn" data-preset="ndvi">Vegetation change (NDVI)</button>
     </div>
-    <div id="chatThread" aria-live="polite"></div>
+    <div id="chatThread" aria-live="polite">
+      <div class="chat-msg assistant meta">
+        Ask about any place — for example:
+        <div style="margin-top:0.4rem">
+          <button type="button" class="secondary suggest-chip welcome-example">Flood near Asheville, North Carolina between 2024-09-25 and 2024-09-28</button>
+          <button type="button" class="secondary suggest-chip welcome-example">What is NDWI?</button>
+        </div>
+        Or tap a preset above. Pramaan fetches real satellite scenes, measures flood extent, and shows the proof on the map.
+      </div>
+    </div>
     <div class="chat-composer">
       <div class="composer-wrap">
         <textarea id="chatInput" rows="2" placeholder="What would you like to explore?" aria-label="Message Pramaan"></textarea>
@@ -935,6 +944,9 @@ document.getElementById('panelExpand').addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen();
   else if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
 });
+document.querySelectorAll('.welcome-example').forEach(btn => {
+  btn.addEventListener('click', () => sendChat(btn.textContent.trim()));
+});
 wireAutocomplete();
 updateShareButton();
 applyShareParamsOnLoad();
@@ -980,17 +992,19 @@ function pillText(b) {
   const hKm = (b[3] - b[1]) * 111.32;
   return `AOI ${wKm.toFixed(1)} × ${hKm.toFixed(1)} km · ${(wKm * hKm).toFixed(0)} km²`;
 }
+let aoiRevealed = false;  // pill stays hidden for the default globe box until the user sets one
 function applyBbox(b) {
   currentBbox = b.slice();
   const src = map?.getSource('aoi');
   if (!src) return;
   src.setData({type: 'Feature',
     geometry: {type: 'Polygon', coordinates: [ring(b)]}, properties: {}});
-  pill.hidden = false;
+  pill.hidden = !aoiRevealed;
   pill.textContent = pillText(b);
 }
 function drawAoi(fly = false) {
   if (!map || !aoiReady) return;
+  if (fly) aoiRevealed = true;
   applyBbox(currentBbox);
   if (fly) {
     toFlat();
@@ -1083,6 +1097,7 @@ try {
         if (nb[2] > 180) { const s = nb[2] - 180; nb = nb.map(v => v - s); }
         if (nb[1] < -85) { const s = -85 - nb[1]; nb = nb.map(v => v + s); }
         if (nb[3] > 85) { const s = nb[3] - 85; nb = nb.map(v => v - s); }
+        aoiRevealed = true;
         applyBbox(nb);
       };
       const endDrag = () => {
@@ -1377,6 +1392,7 @@ try {
     isolateLayer, applyUiActions, enableSwipe, setSwipe,
     setBbox: (b, windows) => {
       if (windows) currentWindows = windows;
+      aoiRevealed = true;
       applyBbox(b);
       toFlat();
       map.fitBounds([[b[0], b[1]], [b[2], b[3]]],
