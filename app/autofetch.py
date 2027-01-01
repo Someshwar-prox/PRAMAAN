@@ -319,10 +319,23 @@ def fetch_job(payload: dict, job_dir: Path) -> dict:
                "crs": canonical["crs"], "compress": "deflate"}
 
     def write_optical(items: list[dict], chosen: dict, dest: Path) -> None:
+        # Parallel COG reads (IO-bound; executor.map preserves order).
+        # Fix 6: median stacks tripled read volume — serial reads made
+        # fetch wall-time the bottleneck (Houston 343s).
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _read(args):
+            key, href = args
+            return _read_to_canonical(href, canonical, bbox, Resampling.nearest)
+
+        tasks = [(key, it["assets"][key]["href"])
+                 for key in ("B04", "B03", "B02", "B08") for it in items]
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            fetched = list(ex.map(_read, tasks))
         bands = []
-        for key in ("B04", "B03", "B02", "B08"):
-            per_scene = [_read_to_canonical(it["assets"][key]["href"], canonical, bbox,
-                                            Resampling.nearest) for it in items]
+        per_band = len(items)
+        for bi in range(4):
+            per_scene = fetched[bi * per_band:(bi + 1) * per_band]
             bands.append(_temporal_median(per_scene).astype(np.uint16))
         # SCL codes are categorical: chosen scene's SCL is the cloud reference.
         bands.append(_read_to_canonical(chosen["assets"]["SCL"]["href"], canonical, bbox,
@@ -353,12 +366,19 @@ def fetch_job(payload: dict, job_dir: Path) -> dict:
         passes: dict[str, list[dict]] = {}
         for it in items:
             passes.setdefault(it["properties"]["datetime"][:10], []).append(it)
+        # Parallel slice reprojects across passes/polarizations (Fix 6).
+        from concurrent.futures import ThreadPoolExecutor
+
+        flat = [(pol, it) for pol in ("vv", "vh") for it in items]
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            slice_arrs = list(ex.map(lambda a: _reproject_slice(a[1]["assets"][a[0]]["href"]), flat))
+        arr_by_key = {(pol, id(it)): arr for (pol, it), arr in zip(flat, slice_arrs)}
         for pol in ("vv", "vh"):
             pass_arrays = []
             for pass_items in passes.values():
                 merged = None
                 for it in pass_items:
-                    arr = _reproject_slice(it["assets"][pol]["href"])
+                    arr = arr_by_key[(pol, id(it))]
                     if merged is None:
                         merged = arr
                     else:
