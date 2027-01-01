@@ -11,10 +11,11 @@ def _item(iid, dt):
 
 
 def test_event_proximity_beats_min_gap():
-    # B1(19th)->A2(28th): gap 9, after is 9d after event(19th) -> score 9+18=27
-    # B0(8th)->A1(20th):  gap 12, after is 1d after event -> score 12+2=14 (wins with event_date)
-    b_recent = _item("S2_X_T30SYJ_B1", "2024-09-19T10:00:00Z")
-    b_old = _item("S2_X_T30SYJ_B0", "2024-09-08T10:00:00Z")
+    # Latest before-scene (21st) is AFTER the peak after-scene (20th), so
+    # min-gap pairs it with the late scene (28th, gap 8). With an event
+    # hint (19th), the peak scene wins: 11 + 2*1 = 13 < 8 + 2*9 = 26.
+    b_recent = _item("S2_X_T30SYJ_B1", "2024-09-21T10:00:00Z")
+    b_old = _item("S2_X_T30SYJ_B0", "2024-09-09T10:00:00Z")
     a_peak = _item("S2_X_T30SYJ_A1", "2024-09-20T10:00:00Z")
     a_late = _item("S2_X_T30SYJ_A2", "2024-09-28T10:00:00Z")
     before = [b_recent, b_old]
