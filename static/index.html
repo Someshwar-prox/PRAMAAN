@@ -70,7 +70,9 @@
   /* Below the Export button (top:3.4rem) so the two never overlap (P0-2). */
   .layer-card { position: absolute; right: 0.7rem; top: 5.6rem; z-index: 4;
     background: rgba(16,18,20,0.95); border: 1px solid var(--line); border-radius: 6px;
-    padding: 0.7rem 0.85rem; font-size: 0.85rem; display: grid; gap: 0.35rem; min-width: 200px; }
+    padding: 0.7rem 0.85rem; font-size: 0.85rem; display: grid; gap: 0.35rem; width: 232px; max-width: 232px; }
+  .layer-card input[type="range"] { width: 112px; }
+  .layer-card .meta { font-size: 0.75rem; overflow-wrap: anywhere; }
   .layer-card[hidden] { display: none; }
   .layer-card label { display: flex; gap: 0.45rem; align-items: center; }
   .map-globe-btn { position: absolute; left: 0.7rem; top: 0.7rem; z-index: 4;
