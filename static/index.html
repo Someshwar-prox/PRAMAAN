@@ -287,10 +287,17 @@ const chatInput = document.getElementById('chatInput');
 const chatSendBtn = document.getElementById('chatSend');
 
 // ---- Task 2: ui_actions execution, proof chips, legend ----
+const ADVISORY_PLAIN = {
+  detector_disagreement: 'photo and radar disagree here — treat radar classes as estimates',
+  validation_inconclusive: 'too little clear-sky water to calibrate radar on this scene',
+  weak_sar_calibration: 'very little clear sky to calibrate radar on this scene',
+  optical_thin_clear: 'only a small part of the area was cloud-free',
+  sar_unavailable: 'radar unavailable — cloudy areas are unmeasured',
+};
 function advisoryText(facts) {
   const adv = facts?.likelihood?.advisories;
   if (!adv?.length) return '';
-  return ' · Advisories: ' + adv.map(a => a.code).join(', ');
+  return ' · Note: ' + adv.map(a => ADVISORY_PLAIN[a.code] || a.detail || a.code).join('; ');
 }
 function updateLegendF1(f1) {
   const el = document.getElementById('legendF1');
