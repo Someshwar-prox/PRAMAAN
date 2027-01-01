@@ -5,3 +5,4 @@ uploads/
 cache/
 logs/
 .env
+.pytest_cache/
