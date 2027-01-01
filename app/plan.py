@@ -60,7 +60,7 @@ def _geocode_photon(query: str) -> list[dict]:
                  p.get("state"), p.get("country")]
         label = ", ".join(str(x) for x in dict.fromkeys(p_ for p_ in parts if p_))
         out.append({"label": label or query, "lon": float(lon), "lat": float(lat),
-                    "source": "photon"})
+                    "source": "photon", "name": p.get("name") or ""})
     return out
 
 
@@ -76,6 +76,31 @@ def _geocode_nominatim(query: str) -> list[dict]:
              "source": "nominatim"} for row in rows]
 
 
+def _rank_candidates(query: str, results: list[dict]) -> list[dict]:
+    """Exact-name matches first (manual-test flaw: 'Houston Texas Temple'
+    outranked Houston itself because all query tokens appear in its name)."""
+    q_tokens = re.findall(r"[a-z]+", query.lower())
+    if not q_tokens:
+        return results
+    q_set = set(q_tokens)
+    first = q_tokens[0]
+
+    def score(c: dict) -> tuple:
+        name = (c.get("name") or "").lower()
+        n_tokens = set(re.findall(r"[a-z]+", name))
+        if name == first:
+            tier = 0
+        elif n_tokens and n_tokens <= q_set:
+            tier = 1
+        elif n_tokens & q_set:
+            tier = 2
+        else:
+            tier = 3
+        return (tier, len(n_tokens))
+
+    return sorted(results, key=score)
+
+
 def geocode(query: str) -> list[dict]:
     key = query.strip().lower()
     if key in _GEOCODE_CACHE:
@@ -86,6 +111,7 @@ def geocode(query: str) -> list[dict]:
         results = []
     if not results:
         results = _geocode_nominatim(query)
+    results = _rank_candidates(query, results)
     _GEOCODE_CACHE[key] = results
     return results
 
