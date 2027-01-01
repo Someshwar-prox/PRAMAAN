@@ -33,8 +33,21 @@ GENERAL_PATTERNS = [
         r"^\s*(hi|hello|hey|namaste)\b",
         r"\b(what is|what does|explain|meaning of|how does|how do i|help)\b",
         r"\b(what can you do|how to use|who are you)\b",
+        r"\b(thanks|thank you|bye|goodbye)\b",
     )
 ]
+# Definitional questions ("What is NDWI?") must reach the general guide
+# even though they contain project keywords — manual-test flaw 2026-12-31:
+# the keyword router geocoded noise words into a random Hungarian village.
+# Measurement-intent phrasing still routes to the plan path.
+DEFINITION_RE = re.compile(
+    r"\b(what is|what does|what are|explain|meaning of|how does|define|definition)\b", re.I)
+MEASURE_INTENT_RE = re.compile(
+    r"\b(how much|how many|measure|extent in|spread in|km2|km²|flooded area)\b", re.I)
+
+
+def _is_definitional(text: str) -> bool:
+    return bool(DEFINITION_RE.search(text) and not MEASURE_INTENT_RE.search(text))
 COORD_RE = re.compile(r"-?\d{1,3}\.\d+\s*,\s*-?\d{1,3}\.\d+")
 PIN_RE = re.compile(r"\b\d{6}\b")
 
@@ -108,7 +121,8 @@ def chat_message(message: str, current_plan: dict | None = None) -> dict:
     has_project_terms = bool(PROJECT_TERMS.search(text))
     has_place_signal = bool(COORD_RE.search(text) or PIN_RE.search(text))
 
-    if _is_general(text) and not has_project_terms:
+    if ((_is_general(text) and not has_project_terms)
+            or (_is_definitional(text) and not has_place_signal)):
         configs = provider_configs()
         if not configs:
             return {"mode": "general",

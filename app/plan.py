@@ -43,6 +43,8 @@ _STOPWORDS = {
     "cut", "off", "villages", "village", "roads", "road", "please",
     "heavy", "rains", "rain", "heavy rains",
     "floodwater", "between", "and", "from", "to", "of", "before", "after",
+    # Common Hinglish question words (manual-test flaw: garbled geocode queries)
+    "mein", "ki", "ka", "ke", "hai", "kya", "taaza", "khabar", "batao", "hua",
 }
 
 
