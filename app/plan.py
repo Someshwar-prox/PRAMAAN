@@ -37,7 +37,7 @@ _ISO_RE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 _COORD_RE = re.compile(r"(-?\d{1,3}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)")
 _STOPWORDS = {
     "flood", "flooding", "flooded", "water", "spread", "inundation",
-    "near", "around", "at", "in", "the", "a", "an", "during", "last",
+    "near", "around", "at", "in", "on", "the", "a", "an", "during", "last",
     "month", "week", "year", "monsoon", "show", "find", "check", "tell",
     "me", "what", "happened", "where", "did", "does", "is", "are",
     "cut", "off", "villages", "village", "roads", "road", "please",
