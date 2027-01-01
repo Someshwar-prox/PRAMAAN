@@ -1024,6 +1024,11 @@ function applyGlobeStyle() {
   try {
     for (const l of map.getStyle().layers) {
       try {
+        // Country-name clutter at landing zoom kills the orbital look:
+        // show country labels only from zoom 3 up (external-review fix).
+        if (l.type === 'symbol' && l.id.startsWith('place_country_')) {
+          map.setLayerZoomRange(l.id, 3, l.maxzoom ?? 24);
+        }
         if (l.type === 'background') map.setPaintProperty(l.id, 'background-color', '#252a31');
         else if (l.type === 'fill' && l.id === 'water') map.setPaintProperty(l.id, 'fill-color', '#10151c');
         else if (l.type === 'fill' && /^(landcover|landuse)_/.test(l.id)) {
