@@ -200,6 +200,7 @@ def build_facts(question: str, s2_before: Path, s2_after: Path,
             high_slope=_high_slope,
             relief_high=_relief_high,
             sar_validation=(facts.get("sar") or {}).get("validation_on_clear"),
+            optical_gain_km2=(facts.get("optical") or {}).get("primary_gain_km2"),
             clear_fraction=(facts.get("optical") or {}).get("clear_fraction_both_dates"),
             reference_source=_ref_source,
         )

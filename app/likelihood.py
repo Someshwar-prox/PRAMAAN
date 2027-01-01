@@ -31,6 +31,7 @@ def compute_classes(optical_masks: dict, sar_classes: dict | None,
                     relief_high: np.ndarray | None = None,
                     sar_validation: dict | None = None,
                     clear_fraction: float | None = None,
+                    optical_gain_km2: float | None = None,
                     reference_source: str = "persistent_water_before_scene") -> dict:
     gain = optical_masks["gain"]
     clear = optical_masks["clear"]
@@ -75,7 +76,15 @@ def compute_classes(optical_masks: dict, sar_classes: dict | None,
         advisories.append({"code": "weak_sar_calibration",
                            "detail": f"Optical-clear fraction {clear_fraction:.1%} is too small to "
                                      "validate the SAR detector locally on this scene."})
-    if sar_classes is not None and v.get("precision") is not None and v["precision"] < 0.35:
+    if sar_classes is not None and optical_gain_km2 is not None and optical_gain_km2 < 0.05:
+        # Degenerate validation: precision/recall are 0/undefined when there
+        # is essentially no optical new water to validate against (both US
+        # manual tests hit this). That is inconclusive, not disagreement.
+        advisories.append({"code": "validation_inconclusive",
+                           "detail": f"Optical new water is only {optical_gain_km2} km2, too little "
+                                     "to validate the SAR detector locally on this scene; "
+                                     "SAR classes are uncalibrated estimates here."})
+    elif sar_classes is not None and v.get("precision") is not None and v["precision"] < 0.35:
         advisories.append({"code": "detector_disagreement",
                            "detail": f"SAR detector precision on clear pixels is {v['precision']} "
                                      "(detectors disagree often here); treat SAR classes as estimates."})

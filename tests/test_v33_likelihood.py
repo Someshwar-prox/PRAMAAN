@@ -49,6 +49,7 @@ def test_advisories():
     masks, sar, relief_high, high_slope = _synthetic()
     out = compute_classes(masks, sar, 100.0, relief_high=relief_high,
                           sar_validation={"precision": 0.2, "recall": 0.5, "f1": 0.28},
+                          optical_gain_km2=3.597,
                           clear_fraction=0.05)
     codes = [a["code"] for a in out["advisories"]]
     assert "weak_sar_calibration" in codes
@@ -57,6 +58,14 @@ def test_advisories():
     out2 = compute_classes(masks, None, 100.0, clear_fraction=0.9)
     assert "sar_unavailable" in [a["code"] for a in out2["advisories"]]
     assert out2["classes_km2"]["likely_sar"] == 0.0
+    # Degenerate validation (optical gain ~0, both US manual tests):
+    # inconclusive, NOT detector disagreement.
+    out3 = compute_classes(masks, sar, 100.0,
+                           sar_validation={"precision": 0.0, "recall": 0.0, "f1": 0.0},
+                           optical_gain_km2=0.001, clear_fraction=0.5)
+    codes3 = [a["code"] for a in out3["advisories"]]
+    assert "validation_inconclusive" in codes3
+    assert "detector_disagreement" not in codes3
 
 
 def test_concurrent_jobs_stress(monkeypatch, tmp_path):
