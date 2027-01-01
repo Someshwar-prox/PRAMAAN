@@ -281,6 +281,7 @@
 <script>
 // ---- Chat (sole driver): /api/chat, /api/fetch jobs, /api/ask uploads ----
 let chatContext = null;
+let chatHistory = [];  // user turns, sent so "that place" can resolve from context
 let currentJob = null;
 let lastQuestion = '';
 const chatThread = document.getElementById('chatThread');
@@ -875,6 +876,8 @@ async function sendChat(overrideText) {
   const text = (overrideText !== undefined ? overrideText : chatInput.value).trim();
   if (!text) return;
   appendMsg('user', escHtml(text));
+  chatHistory.push({role: 'user', text});
+  if (chatHistory.length > 20) chatHistory = chatHistory.slice(-20);
   if (overrideText === undefined) chatInput.value = '';
   lastQuestion = text;
   const attached = document.getElementById('chatFiles').files;
@@ -914,7 +917,7 @@ async function sendChat(overrideText) {
     }
     const resp = await fetch('/api/chat', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({message: text, current_plan: chatContext})});
+      body: JSON.stringify({message: text, current_plan: chatContext, history: chatHistory})});
     const data = await resp.json();
     thinking.remove();
     if (!resp.ok) throw new Error(data.detail || ('Chat failed: ' + resp.status));

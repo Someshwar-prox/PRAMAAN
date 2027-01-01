@@ -784,7 +784,8 @@ def chat(payload: dict = Body(...)) -> dict:
     if not message:
         raise HTTPException(status_code=400, detail="Field 'message' is required.")
     try:
-        result = chat_message(message, payload.get("current_plan"))
+        result = chat_message(message, payload.get("current_plan"),
+                              history=payload.get("history"))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:

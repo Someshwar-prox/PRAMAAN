@@ -50,6 +50,12 @@ _STOPWORDS = {
     "urgent", "emergency", "entered", "trapped", "people", "affected", "now",
     "immediately", "rooftops", "rooftop", "roof", "rescue", "hospital",
     "hospitals", "stranded", "drowning", "help", "please", "tell", "river",
+    "yeah", "want", "research", "regarding", "that", "this", "increase", "i",
+    # Conversational filler ( Hijj transcript: "yeah i want do research
+    # regarding that place regarding increase" must extract cleanly)
+    "yeah", "yes", "ok", "okay", "want", "wants", "research", "regarding",
+    "that", "this", "there", "place", "increase", "increases", "increasing",
+    "do", "about", "know", "looking", "study", "analyse", "analyze",
 }
 
 
@@ -157,6 +163,34 @@ def suggest(query: str) -> list[dict]:
     return out
 
 
+def _phrase_variants(phrase: str) -> list[str]:
+    """Progressive trims for geocoding noisy sentences (manual-test fix).
+
+    Full phrase first; then suffixes (drop leading words — the place is
+    often at the end: '…the place is Hijj Al Wusta Oman'); then prefixes.
+    Capped to bound Photon calls (results are cached per query anyway)."""
+    toks = phrase.split()
+    if len(toks) <= 1:
+        return [phrase] if phrase else []
+    seen: list[str] = []
+    candidates = [" ".join(toks)]
+    candidates += [" ".join(toks[i:]) for i in range(1, len(toks))]
+    candidates += [" ".join(toks[:i]) for i in range(len(toks) - 1, 0, -1)]
+    for c in candidates:
+        if c and c not in seen:
+            seen.append(c)
+    return seen[:9]
+
+
+def geocode_phrase(phrase: str) -> list[dict]:
+    """Try phrase variants until a geocoder returns candidates."""
+    for variant in _phrase_variants(phrase):
+        results = geocode(variant)
+        if results:
+            return results
+    return []
+
+
 def _pin_candidates(pin: str) -> list[dict]:
     url = f"https://api.postalpincode.in/pincode/{pin}"
     req = urllib.request.Request(url, headers={"User-Agent": "Pramaan/0.1"})
@@ -191,7 +225,28 @@ def area_km2(bbox: list[float]) -> float:
     return round(abs(w * h), 2)
 
 
+_MONTHS = {name: i for i, name in enumerate(
+    ["january", "february", "march", "april", "may", "june", "july",
+     "august", "september", "october", "november", "december"], start=1)}
+_MONTH_RE = re.compile(
+    r"\b(january|february|march|april|may|june|july|august|september|october|november|december)"
+    r"\s+(\d{4})\b|\b(\d{4})\s+(january|february|march|april|may|june|july|august|september|october|november|december)\b",
+    re.I)
+
+
 def _parse_windows(text: str, today: date) -> tuple[list[str], list[str]]:
+    # Month-year mentions ("2026 march", "March 2026") -> that month as the
+    # after window, the preceding month as before (manual-test flaw).
+    mm = _MONTH_RE.search(text)
+    if mm:
+        month_name = (mm.group(1) or mm.group(4)).lower()
+        year = int(mm.group(2) or mm.group(3))
+        month = _MONTHS[month_name]
+        start = date(year, month, 1)
+        nxt = date(year + (month == 12), month % 12 + 1, 1)
+        end = nxt - timedelta(days=1)
+        return ([str(start - timedelta(days=30)), str(start - timedelta(days=1))],
+                [str(start), str(end)])
     iso = []
     for y, m, d in _ISO_RE.findall(text):
         try:
@@ -312,7 +367,7 @@ def resolve_plan(text: str, today: date | None = None) -> dict:
         phrase = _place_phrase(text, None)
         if not phrase:
             raise ValueError("No place, PIN, or coordinates found in: " + text[:120])
-        candidates = geocode(phrase)
+        candidates = geocode_phrase(phrase)
         if not candidates:
             raise ValueError(f"Place not found: {phrase!r}. Try a nearby city/district name or coordinates.")
 

@@ -125,7 +125,34 @@ def _followup_plan(text: str, current: dict | None) -> dict | None:
     return None
 
 
-def chat_message(message: str, current_plan: dict | None = None) -> dict:
+_GENERIC_PHRASES = {"", "damage", "flood", "flooding", "water", "inundation",
+                    "changed", "spread", "damage creek", "that place",
+                    "this place", "there", "that location", "place"}
+
+
+def _history_place_text(history, current_text: str) -> str | None:
+    """Most recent earlier user text containing a usable place phrase.
+
+    Enables natural references ("that place", "there") — the Hijj
+    transcript failure where context lived only in the previous message.
+    """
+    if not history:
+        return None
+    for entry in reversed(history):
+        if isinstance(entry, dict):
+            prev = str(entry.get("text") or "")
+        else:
+            prev = str(entry)
+        if not prev or prev.strip() == current_text.strip():
+            continue
+        phrase = _place_phrase(prev, None).strip().lower()
+        if phrase and phrase not in _GENERIC_PHRASES and len(phrase) >= 3:
+            return prev
+    return None
+
+
+def chat_message(message: str, current_plan: dict | None = None,
+                 history: list | None = None) -> dict:
     text = message.strip()
     if not text:
         raise ValueError("Message is empty.")
@@ -166,27 +193,44 @@ def chat_message(message: str, current_plan: dict | None = None) -> dict:
         # Generic words alone ("damage", "flood") are not a place --
         # resolvers can otherwise geocode them to real creek names.
         phrase = _place_phrase(text, None).strip().lower()
-        if phrase in ("", "damage", "flood", "flooding", "water",
-                      "inundation", "changed", "spread", "damage creek"):
-            # coords/PIN paths have no phrase; only guard text-only asks
-            if not has_place_signal:
+        resolved = None
+        if phrase in _GENERIC_PHRASES and not has_place_signal:
+            # "that place" / generic-only ask: fall back to the place the
+            # user mentioned earlier in this conversation, if any.
+            hint = _history_place_text(history, text)
+            if hint:
+                try:
+                    resolved = resolve_plan(hint)
+                except ValueError:
+                    resolved = None
+            if resolved is None:
                 return {"mode": "needs_place",
-                        "reply": ("What place would you like to explore? Give me a place name, "
+                        "reply": ("Which place do you mean? Give me a place name, "
                                   "a 6-digit PIN, or coordinates (e.g. 16.5062, 80.6480), "
                                   "plus roughly when ‘before’ and ‘after’ should be."),
                         "draft": None, "candidates": []}
         try:
-            resolved = resolve_plan(text)
+            if resolved is None:
+                resolved = resolve_plan(text)
         except ValueError as exc:
-            # Friendly copy: never dump the internal extracted phrase.
-            detail = str(exc)
-            if "Place not found" in detail or "No place, PIN, or coordinates found" in detail:
-                detail = "I couldn't find that place"
-            return {"mode": "needs_place",
-                    "reply": (f"{detail}. "
-                              "Try a nearby city/district name, a 6-digit PIN, "
-                              "coordinates like 16.5062, 80.6480, or a preset below."),
-                    "draft": None, "candidates": []}
+            # "that place" with a messy sentence: retry with the place from
+            # earlier in this conversation before giving up (Hijj transcript).
+            hint = _history_place_text(history, text)
+            if hint:
+                try:
+                    resolved = resolve_plan(hint)
+                except ValueError:
+                    resolved = None
+            if resolved is None:
+                # Friendly copy: never dump the internal extracted phrase.
+                detail = str(exc)
+                if "Place not found" in detail or "No place, PIN, or coordinates found" in detail:
+                    detail = "I couldn't find that place"
+                return {"mode": "needs_place",
+                        "reply": (f"{detail}. "
+                                  "Try a nearby city/district name, a 6-digit PIN, "
+                                  "coordinates like 16.5062, 80.6480, or a preset below."),
+                        "draft": None, "candidates": []}
         draft = resolved["draft"]
         pf = resolved["preflight"]
         if resolved["status"] == "disambiguate":
