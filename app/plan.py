@@ -245,7 +245,8 @@ def preflight(bbox: list[float], before: list[str], after: list[str],
     try:
         b_items = _stac_search("sentinel-2-l2a", bbox, before_dt)
         a_items = _stac_search("sentinel-2-l2a", bbox, after_dt)
-        ob, oa = select_optical_pair(b_items, a_items, max_cloud_pct, bbox)
+        ob, oa = select_optical_pair(b_items, a_items, max_cloud_pct, bbox,
+                                     event_date=after[0] if after else None)
         out["optical_ready"] = True
         out["optical_before"] = {"id": ob["id"], "datetime": ob["properties"].get("datetime"),
                                  "cloud_cover_pct": ob["properties"].get("eo:cloud_cover")}

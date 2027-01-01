@@ -75,7 +75,14 @@ def _coverage(item: dict, bbox: list[float]) -> float:
 
 
 def select_optical_pair(before_items: list[dict], after_items: list[dict],
-                        max_cloud: float, bbox: list[float] | None = None) -> tuple[dict, dict]:
+                        max_cloud: float, bbox: list[float] | None = None,
+                        event_date: str | None = None) -> tuple[dict, dict]:
+    """Tightest bracket, with event-peak proximity (Fix 5).
+
+    Score = bracket gap + 2×|after − event_date| (when event_date given):
+    between similar gaps, the scene closest to the event start wins —
+    flood extent is usually nearer peak then, not days later.
+    """
     def by_tile(items):
         out: dict[str, list[dict]] = {}
         for it in items:
@@ -97,11 +104,17 @@ def select_optical_pair(before_items: list[dict], after_items: list[dict],
             for a in a_tiles[tile]:
                 if _cloud(a) > max_cloud:
                     continue
-                gap = (_parse_dt(a["properties"]["datetime"])
-                       - _parse_dt(b["properties"]["datetime"])).days
+                a_dt = _parse_dt(a["properties"]["datetime"])
+                gap = (a_dt - _parse_dt(b["properties"]["datetime"])).days
                 if gap <= 0:
                     continue
-                score = (gap, max(_cloud(b), _cloud(a)), _cloud(b) + _cloud(a))
+                peak_penalty = 0
+                if event_date:
+                    from datetime import date as _date
+
+                    y, m, d = (int(x) for x in event_date.split("-"))
+                    peak_penalty = 2 * abs((a_dt.date() - _date(y, m, d)).days)
+                score = (gap + peak_penalty, max(_cloud(b), _cloud(a)), _cloud(b) + _cloud(a))
                 if best is None or score < best[0]:
                     best = (score, b, a)
     if best is None:
@@ -272,7 +285,8 @@ def fetch_job(payload: dict, job_dir: Path) -> dict:
     a_items = _stac_search("sentinel-2-l2a", bbox, after_dt)
     if not b_items or not a_items:
         raise ValueError("Catalogue returned no Sentinel-2 scenes for one of the windows.")
-    opt_b, opt_a = select_optical_pair(b_items, a_items, max_cloud, bbox)
+    opt_b, opt_a = select_optical_pair(b_items, a_items, max_cloud, bbox,
+                                       event_date=payload.get("after_start"))
 
     # SAR is an enrichment, not a hard dependency (audit fix 2026-12-31):
     # optical-only fetch succeeds and is labelled in the manifest.
