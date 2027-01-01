@@ -63,7 +63,10 @@
   #map { position: absolute; inset: 0; }
   .map-pill { position: absolute; left: 50%; top: 0.7rem; transform: translateX(-50%);
     background: rgba(16,18,20,0.94); border: 1px solid var(--line-strong); border-radius: 4px;
-    padding: 0.3rem 0.7rem; font-size: 0.85rem; z-index: 3; }
+    padding: 0.3rem 0.7rem; font-size: 0.85rem; z-index: 3; transition: top 0.2s; }
+  /* P0-1: when the pipeline bar is shown it owns the top-center slot;
+     the AOI pill moves below it instead of hiding underneath. */
+  main.canvas-wrap.pipeline-on #aoiPill { top: 64px; }
   .layer-card { position: absolute; right: 0.7rem; top: 0.7rem; z-index: 4;
     background: rgba(16,18,20,0.95); border: 1px solid var(--line); border-radius: 6px;
     padding: 0.7rem 0.85rem; font-size: 0.85rem; display: grid; gap: 0.35rem; min-width: 200px; }
@@ -502,6 +505,7 @@ function renderPipelineBar(jobId) {
   pipelineStageData = {};
   bar.innerHTML = '';
   bar.hidden = false;
+  document.querySelector('main.canvas-wrap')?.classList.add('pipeline-on');
   PIPELINE_NODES.forEach((node, idx) => {
     const el = document.createElement('div');
     el.className = 'pipe-node';
