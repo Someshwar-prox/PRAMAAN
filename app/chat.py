@@ -178,8 +178,12 @@ def chat_message(message: str, current_plan: dict | None = None) -> dict:
         try:
             resolved = resolve_plan(text)
         except ValueError as exc:
+            # Friendly copy: never dump the internal extracted phrase.
+            detail = str(exc)
+            if "Place not found" in detail or "No place, PIN, or coordinates found" in detail:
+                detail = "I couldn't find that place"
             return {"mode": "needs_place",
-                    "reply": (f"I couldn't resolve a place from that ({exc}). "
+                    "reply": (f"{detail}. "
                               "Try a nearby city/district name, a 6-digit PIN, "
                               "coordinates like 16.5062, 80.6480, or a preset below."),
                     "draft": None, "candidates": []}
