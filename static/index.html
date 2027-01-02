@@ -87,8 +87,8 @@
   /* P0-1: when the pipeline bar is shown it owns the top-center slot;
      the AOI pill moves below it instead of hiding underneath. */
   main.canvas-wrap.pipeline-on #aoiPill { top: 64px; }
-  /* Below the Export button (top:3.4rem) so the two never overlap (P0-2). */
-  .layer-card { position: absolute; right: 0.7rem; top: 5.6rem; z-index: 4;
+  /* Below the Share/Export cluster (top:0.7rem) so the two never overlap (P0-2). */
+  .layer-card { position: absolute; right: 0.7rem; top: 3.2rem; z-index: 4;
     background: rgba(16,18,20,0.95); border: 1px solid var(--line); border-radius: 6px;
     padding: 0.7rem 0.85rem; font-size: 0.85rem; display: grid; gap: 0.35rem; width: 232px; max-width: 232px; }
   .layer-card input[type="range"] { width: 112px; }
@@ -165,7 +165,7 @@
   .suggest-list button:hover, .suggest-list button:focus-visible { background: rgba(230,159,0,0.15); }
   .proof-chip { margin: 0.35rem 0.3rem 0 0; min-height: 0; padding: 0.3rem 0.6rem;
     font-size: 0.8rem; background: transparent; color: var(--text); border-color: var(--line-strong); }
-  .export-wrap { position: absolute; right: 0.7rem; top: 3.4rem; z-index: 6; display: flex; gap: 0.4rem; align-items: flex-start; }
+  .export-wrap { position: absolute; right: 0.7rem; top: 0.7rem; z-index: 6; display: flex; gap: 0.4rem; align-items: flex-start; }
   .export-btn { background: rgba(16,18,20,0.94); color: var(--text); border: 1px solid var(--line-strong);
     border-radius: 4px; padding: 0.35rem 0.7rem; font-size: 0.85rem; min-height: 0; }
   .export-menu { position: absolute; right: 0; top: calc(100% + 4px); background: var(--ink-1);
